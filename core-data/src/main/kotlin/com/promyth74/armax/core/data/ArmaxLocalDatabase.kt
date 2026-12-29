@@ -43,6 +43,15 @@ data class CustomAssetRecord(
     val importedAtMs: Long = System.currentTimeMillis(),
 )
 
+data class SavedLoadoutRecord(
+    val id: Long = 0L,
+    val name: String,
+    val frameId: String,
+    val build: BlasterBuild,
+    val isActive: Boolean = false,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
 object XpProgression {
     const val XP_PER_LEVEL = 500L
 
@@ -226,18 +235,96 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         list
     }.getOrDefault(emptyList())
 
-    fun saveLoadoutPreset(name: String, build: BlasterBuild) {
+    fun saveLoadoutPreset(name: String, build: BlasterBuild, setActive: Boolean = true): SavedLoadoutRecord? = runCatching {
+        val cleanName = name.trim().take(24).ifBlank { "Custom Build" }
+        val now = System.currentTimeMillis()
+        val tagged = build.copy(customName = cleanName)
+        val db = writableDatabase
+        if (setActive) {
+            val reset = ContentValues().apply { put("is_active", 0) }
+            db.update("blaster_loadouts", reset, null, null)
+        }
+        val cv = ContentValues().apply {
+            put("name", cleanName)
+            put("frame_id", tagged.frameId)
+            put("build_json", json.encodeToString(tagged))
+            put("is_active", if (setActive) 1 else 0)
+            put("updated_at_ms", now)
+        }
+        val id = db.insert("blaster_loadouts", null, cv)
+        if (id > 0L) SavedLoadoutRecord(id, cleanName, tagged.frameId, tagged, setActive, now) else null
+    }.onFailure { err ->
+        ArmaxLogger.e("DB", "Failed saving blaster loadout preset", err)
+    }.getOrNull()
+
+    fun listLoadoutPresets(): List<SavedLoadoutRecord> = runCatching {
+        val list = mutableListOf<SavedLoadoutRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, name, frame_id, build_json, is_active, updated_at_ms FROM blaster_loadouts ORDER BY is_active DESC, updated_at_ms DESC",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val raw = cursor.getString(3)
+                val parsedBuild = runCatching { json.decodeFromString<BlasterBuild>(raw) }
+                    .getOrDefault(BlasterBuild(cursor.getString(2)))
+                list += SavedLoadoutRecord(
+                    id = cursor.getLong(0),
+                    name = cursor.getString(1),
+                    frameId = cursor.getString(2),
+                    build = parsedBuild,
+                    isActive = cursor.getInt(4) != 0,
+                    updatedAtMs = cursor.getLong(5),
+                )
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    fun renameLoadoutPreset(id: Long, newName: String) {
+        val clean = newName.trim().take(24).ifBlank { return }
         runCatching {
+            val existing = listLoadoutPresets().firstOrNull { it.id == id } ?: return
+            val updatedBuild = existing.build.copy(customName = clean)
             val cv = ContentValues().apply {
-                put("name", name.trim().take(24).ifBlank { "Custom" })
-                put("frame_id", build.frameId)
-                put("build_json", json.encodeToString(build))
-                put("is_active", 1)
+                put("name", clean)
+                put("build_json", json.encodeToString(updatedBuild))
                 put("updated_at_ms", System.currentTimeMillis())
             }
-            writableDatabase.insert("blaster_loadouts", null, cv)
+            writableDatabase.update("blaster_loadouts", cv, "id = ?", arrayOf(id.toString()))
         }.onFailure { err ->
-            ArmaxLogger.e("DB", "Failed saving blaster loadout preset", err)
+            ArmaxLogger.e("DB", "Failed renaming blaster loadout $id", err)
+        }
+    }
+
+    fun deleteLoadoutPreset(id: Long) {
+        runCatching {
+            writableDatabase.delete("blaster_loadouts", "id = ?", arrayOf(id.toString()))
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed deleting blaster loadout $id", err)
+        }
+    }
+
+    fun duplicateLoadoutPreset(id: Long): SavedLoadoutRecord? {
+        val existing = listLoadoutPresets().firstOrNull { it.id == id } ?: return null
+        val copyName = ("${existing.name} COPY").take(24)
+        return saveLoadoutPreset(copyName, existing.build, setActive = false)
+    }
+
+    fun setActiveLoadoutPreset(id: Long) {
+        runCatching {
+            val db = writableDatabase
+            db.update("blaster_loadouts", ContentValues().apply { put("is_active", 0) }, null, null)
+            db.update(
+                "blaster_loadouts",
+                ContentValues().apply {
+                    put("is_active", 1)
+                    put("updated_at_ms", System.currentTimeMillis())
+                },
+                "id = ?",
+                arrayOf(id.toString()),
+            )
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed activating blaster loadout $id", err)
         }
     }
 

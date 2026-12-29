@@ -6,12 +6,13 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.AttachmentSlot
 import com.promyth74.armax.core.game.BlasterBuild
-import com.promyth74.armax.core.game.WeaponAnimPhase
 import com.promyth74.armax.core.game.WeaponCatalog
+import com.promyth74.armax.core.game.WeaponMaterialPreset
 import com.promyth74.armax.core.game.WeaponSkin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,6 +34,7 @@ data class ModelTelemetry(
     val lodLabel: String,
     val attachedCount: Int,
     val skinName: String = "",
+    val materialName: String = "",
     val warning: String? = null,
 )
 
@@ -305,8 +307,9 @@ private class GpuModel(val parsed: ParsedModel) {
 }
 
 /**
- * Reusable OpenGL ES 3.0 scene drawer for all 30 Kenney/Quaternius weapons, mounted attachments,
- * procedural weapon skin patterns (zero bitmap bloat), contact shadows, and laser emitter beams.
+ * Reusable OpenGL ES 3.0 scene drawer for all 30 weapon frames + BODY shells, STOCK, BARREL,
+ * OPTIC, MAG, GRIP, LASER, DECORATIVE attachments, Material/Colour/Skin shader overrides,
+ * contact shadows, and live laser emitter beam.
  */
 class ArmaxBlasterScenePass(private val context: Context) {
     private var litProgram = 0
@@ -331,7 +334,9 @@ class ArmaxBlasterScenePass(private val context: Context) {
 
     private var weaponGpu: GpuModel? = null
     private var activeSkin: WeaponSkin = WeaponCatalog.weapons.first().defaultSkin
-    private var attachmentGpus: MutableList<Pair<AttachmentSlot, GpuModel>> = mutableListOf()
+    private var activeMaterial: WeaponMaterialPreset = WeaponMaterialPreset.MATTE_POLYMER
+    private var activeColorOverride: Long? = null
+    private var attachmentGpus: MutableList<Triple<AttachmentSlot, String, GpuModel>> = mutableListOf()
     private var laserColorRgb: FloatArray? = null
     private var loadedBuildKey: String? = null
 
@@ -394,8 +399,13 @@ class ArmaxBlasterScenePass(private val context: Context) {
     private fun syncPendingBuild() {
         val build = pendingBuild ?: return
         val resolvedSkin = WeaponCatalog.resolveSkin(build)
-        val key = "${build.frameId}|${resolvedSkin.id}|" + build.attachments.entries.sortedBy { it.key.name }.joinToString(",") { "${it.key}:${it.value}" }
+        val resolvedMat = WeaponCatalog.resolveMaterial(build)
+        val bodyAssetPath = WeaponCatalog.resolveBodyAssetPath(build)
+        val key = "${build.frameId}|$bodyAssetPath|${resolvedSkin.id}|${resolvedMat.id}|${build.colorHex}|" +
+            build.attachments.entries.sortedBy { it.key.name }.joinToString(",") { "${it.key}:${it.value}" }
         activeSkin = resolvedSkin
+        activeMaterial = resolvedMat
+        activeColorOverride = build.colorHex
         if (key == loadedBuildKey) {
             pendingBuild = null
             return
@@ -405,12 +415,12 @@ class ArmaxBlasterScenePass(private val context: Context) {
 
         weaponGpu?.release()
         weaponGpu = null
-        attachmentGpus.forEach { it.second.release() }
+        attachmentGpus.forEach { it.third.release() }
         attachmentGpus.clear()
         laserColorRgb = null
 
         val weaponDef = WeaponCatalog.weaponById(build.frameId)
-        val loadedFrame = ArmaxGlSupport.loadModel(context, weaponDef.glbAssetPath)
+        val loadedFrame = ArmaxGlSupport.loadModel(context, bodyAssetPath)
         val frameModel = loadedFrame.getOrNull()
         if (frameModel == null) {
             onTelemetry?.invoke(
@@ -423,6 +433,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
                     lodLabel = "FALLBACK",
                     attachedCount = 0,
                     skinName = resolvedSkin.displayName,
+                    materialName = resolvedMat.label,
                     warning = loadedFrame.exceptionOrNull()?.message ?: "Asset load error",
                 ),
             )
@@ -436,13 +447,13 @@ class ArmaxBlasterScenePass(private val context: Context) {
         var attached = 0
 
         for ((slot, attId) in build.attachments) {
-            if (slot !in weaponDef.compatibleSlots) continue
+            if (slot == AttachmentSlot.BODY || slot !in weaponDef.compatibleSlots) continue
             val att = WeaponCatalog.attachmentById(attId) ?: continue
-            val objFile = att.modelAsset
-            if (objFile != null) {
-                val objPath = "models/attachments/$objFile"
-                ArmaxGlSupport.loadModel(context, objPath).getOrNull()?.let { parsedAtt ->
-                    attachmentGpus += slot to GpuModel(parsedAtt)
+            val asset = att.modelAsset
+            if (asset != null) {
+                val fullPath = if (asset.startsWith("models/")) asset else "models/attachments/$asset"
+                ArmaxGlSupport.loadModel(context, fullPath).getOrNull()?.let { parsedAtt ->
+                    attachmentGpus += Triple(slot, att.id, GpuModel(parsedAtt))
                     totalTris += parsedAtt.triangleCount
                     totalVerts += parsedAtt.vertexCount
                     totalPrims += parsedAtt.primitives.size
@@ -450,10 +461,10 @@ class ArmaxBlasterScenePass(private val context: Context) {
                 }
             }
             if (slot == AttachmentSlot.LASER) {
-                laserColorRgb = if (att.id.contains("crimson", ignoreCase = true)) {
-                    floatArrayOf(1.0f, 0.23f, 0.28f)
-                } else {
-                    floatArrayOf(0.17f, 0.90f, 0.84f)
+                laserColorRgb = when {
+                    att.id.contains("crimson", ignoreCase = true) -> floatArrayOf(1.0f, 0.23f, 0.28f)
+                    att.id.contains("amber", ignoreCase = true) -> floatArrayOf(0.96f, 0.72f, 0.26f)
+                    else -> floatArrayOf(0.17f, 0.90f, 0.84f)
                 }
             }
         }
@@ -474,6 +485,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
                 lodLabel = lod.label,
                 attachedCount = attached,
                 skinName = resolvedSkin.displayName,
+                materialName = resolvedMat.label,
                 warning = warnings.firstOrNull(),
             ),
         )
@@ -501,7 +513,8 @@ class ArmaxBlasterScenePass(private val context: Context) {
         Matrix.multiplyMM(modelMat, 0, rootModelMat, 0, tmpMat, 0)
 
         val skin = activeSkin
-        val pRgb = ArmaxGlSupport.argbToRgb(skin.primaryArgb)
+        val matPreset = activeMaterial
+        val pRgb = ArmaxGlSupport.argbToRgb(activeColorOverride ?: skin.primaryArgb)
         val sRgb = ArmaxGlSupport.argbToRgb(skin.secondaryArgb)
         val aRgb = ArmaxGlSupport.argbToRgb(skin.accentArgb)
         val eRgb = ArmaxGlSupport.argbToRgb(skin.emissiveArgb)
@@ -510,10 +523,9 @@ class ArmaxBlasterScenePass(private val context: Context) {
             QualityProfile.BALANCED -> 0.45f
             QualityProfile.HIGH -> 0.90f
         }
-        val rimStrength = skin.rimStrength * rimScale
+        val rimStrength = (skin.rimStrength * matPreset.rimMultiplier * rimScale).coerceIn(0f, 1.4f)
         val patternId = if (qualityProfile == QualityProfile.LOW) 0 else skin.pattern.shaderId
 
-        // Soft contact shadow ellipse under turntable weapon
         if (drawShadow && laserProgram != 0 && shadowVbo != 0) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -539,21 +551,28 @@ class ArmaxBlasterScenePass(private val context: Context) {
         GLES30.glUniform3f(uSkinSecondaryLoc, sRgb[0], sRgb[1], sRgb[2])
         GLES30.glUniform3f(uSkinAccentLoc, aRgb[0], aRgb[1], aRgb[2])
         GLES30.glUniform3f(uSkinEmissiveLoc, eRgb[0], eRgb[1], eRgb[2])
-        GLES30.glUniform1f(uSkinBlendLoc, 0.72f)
+        GLES30.glUniform1f(uSkinBlendLoc, matPreset.blendFactor)
         GLES30.glUniform1i(uSkinPatternLoc, patternId)
         GLES30.glUniform1f(uTimeLoc, timeSec)
 
         renderGpuModel(mainGpu, viewProjMat, modelMat)
 
-        // Mount Quaternius CC0 .obj attachments in normalized weapon space (subtle darker blend)
-        GLES30.glUniform1f(uSkinBlendLoc, 0.35f)
-        for ((slot, attGpu) in attachmentGpus) {
+        // Mount all real CC0 modular parts (Barrel, Stock, Optic, Mag, Grip, Laser, Decorative)
+        GLES30.glUniform1f(uSkinBlendLoc, (matPreset.blendFactor * 0.45f).coerceIn(0.15f, 0.65f))
+        for ((slot, attId, attGpu) in attachmentGpus) {
             val (ox, oy, oz, attScale) = when (slot) {
                 AttachmentSlot.OPTIC -> floatArrayOf(0f, 0.28f, -0.05f, 0.32f)
-                AttachmentSlot.EMITTER -> floatArrayOf(0f, 0.04f, -0.92f, 0.30f)
-                AttachmentSlot.GRIP -> floatArrayOf(0f, -0.22f, -0.28f, 0.28f)
+                AttachmentSlot.EMITTER -> floatArrayOf(0f, 0.04f, -0.94f, 0.32f)
+                AttachmentSlot.STOCK -> floatArrayOf(0f, 0.00f, 0.90f, 0.44f)
+                AttachmentSlot.CELL -> floatArrayOf(0f, -0.32f, 0.04f, 0.30f)
+                AttachmentSlot.GRIP -> floatArrayOf(0f, -0.24f, -0.28f, 0.28f)
                 AttachmentSlot.LASER -> floatArrayOf(0.16f, -0.04f, -0.52f, 0.22f)
-                AttachmentSlot.CELL -> floatArrayOf(0f, -0.26f, 0.06f, 0.26f)
+                AttachmentSlot.DECORATIVE -> when {
+                    attId.contains("bayonet") || attId.contains("blade") -> floatArrayOf(0f, -0.10f, -0.82f, 0.34f)
+                    attId.contains("bipod") || attId.contains("tripod") -> floatArrayOf(0f, -0.34f, -0.45f, 0.40f)
+                    else -> floatArrayOf(-0.17f, 0.02f, 0.08f, 0.24f)
+                }
+                AttachmentSlot.BODY -> continue
             }
             val s = attScale / attGpu.maxExtent
             Matrix.setIdentityM(tmpMat, 0)
@@ -681,7 +700,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
     fun release() {
         weaponGpu?.release()
         weaponGpu = null
-        attachmentGpus.forEach { it.second.release() }
+        attachmentGpus.forEach { it.third.release() }
         attachmentGpus.clear()
         if (litProgram != 0) { GLES30.glDeleteProgram(litProgram); litProgram = 0 }
         if (laserProgram != 0) { GLES30.glDeleteProgram(laserProgram); laserProgram = 0 }
@@ -692,8 +711,9 @@ class ArmaxBlasterScenePass(private val context: Context) {
 }
 
 /**
- * Interactive OpenGL ES 3.0 turntable preview renderer for Build Your Blaster.
- * Supports drag-to-orbit, live procedural skins, idle bob, test-fire kick, and test-reload roll.
+ * Interactive OpenGL ES 3.0 3D Workbench Renderer for Build Your Blaster.
+ * Supports 360° orbit, zoom (0.55x–3.2x), pan (X/Y), reset camera, animated inspect,
+ * fire recoil kick, and reload roll/dip previews.
  */
 class ArmaxBlaster3dRenderer(
     context: Context,
@@ -713,7 +733,19 @@ class ArmaxBlaster3dRenderer(
     var orbitPitchDeg: Float = 14f
 
     @Volatile
+    var zoomFactor: Float = 1.0f // 0.55..3.2
+
+    @Volatile
+    var panX: Float = 0f
+
+    @Volatile
+    var panY: Float = 0f
+
+    @Volatile
     var autoSpin: Boolean = true
+
+    @Volatile
+    var inspectAnim: Boolean = false
 
     @Volatile
     private var fireImpulse: Float = 0f
@@ -724,12 +756,16 @@ class ArmaxBlaster3dRenderer(
     private var elapsedSec = 0f
     private var lastFrameMs = 0L
 
-    fun triggerFireAnim() {
-        fireImpulse = 1.0f
-    }
-
-    fun triggerReloadAnim() {
-        reloadTimerSec = 0.85f
+    fun triggerFireAnim() { fireImpulse = 1.0f }
+    fun triggerReloadAnim() { reloadTimerSec = 0.85f }
+    fun resetCamera() {
+        orbitYawDeg = 38f
+        orbitPitchDeg = 14f
+        zoomFactor = 1.0f
+        panX = 0f
+        panY = 0f
+        inspectAnim = false
+        autoSpin = scenePass.qualityProfile.enableAnimations
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -741,9 +777,7 @@ class ArmaxBlaster3dRenderer(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
         val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
-        Matrix.perspectiveM(projMat, 0, 38f, aspect, 0.1f, 20f)
-        Matrix.setLookAtM(viewMat, 0, 0f, 0.35f, 3.0f, 0f, 0f, 0f, 0f, 1f, 0f)
-        Matrix.multiplyMM(vpMat, 0, projMat, 0, viewMat, 0)
+        Matrix.perspectiveM(projMat, 0, 38f, aspect, 0.1f, 24f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -753,30 +787,41 @@ class ArmaxBlaster3dRenderer(
         lastFrameMs = now
         elapsedSec += dt
 
-        if (autoSpin && scenePass.qualityProfile.enableAnimations) {
-            orbitYawDeg = (orbitYawDeg + dt * 24f) % 360f
+        val animOn = scenePass.qualityProfile.enableAnimations
+        if (inspectAnim) {
+            orbitYawDeg = (orbitYawDeg + dt * 52f) % 360f
+            orbitPitchDeg = 10f + sin(elapsedSec * 1.4f) * 18f
+        } else if (autoSpin && animOn) {
+            orbitYawDeg = (orbitYawDeg + dt * 22f) % 360f
         }
+
         if (fireImpulse > 0f) fireImpulse = (fireImpulse - dt * 6.0f).coerceAtLeast(0f)
         if (reloadTimerSec > 0f) reloadTimerSec = (reloadTimerSec - dt).coerceAtLeast(0f)
 
-        val idleBob = if (scenePass.qualityProfile.enableAnimations) sin(elapsedSec * 2.1f) * 0.03f else 0f
+        val breathZoom = if (inspectAnim) 1.08f + sin(elapsedSec * 1.8f) * 0.14f else 1.0f
+        val camDist = (3.0f / (zoomFactor * breathZoom).coerceIn(0.55f, 3.2f))
+        val px = panX.coerceIn(-1.2f, 1.2f)
+        val py = panY.coerceIn(-0.9f, 0.9f)
+        Matrix.setLookAtM(viewMat, 0, px, 0.30f + py, camDist, px, py, 0f, 0f, 1f, 0f)
+        Matrix.multiplyMM(vpMat, 0, projMat, 0, viewMat, 0)
+
+        val idleBob = if (animOn) sin(elapsedSec * 2.1f) * 0.03f else 0f
         val reloadT = if (reloadTimerSec > 0f) sin((reloadTimerSec / 0.85f) * PI.toFloat()) else 0f
 
         Matrix.setIdentityM(rootMat, 0)
         Matrix.translateM(rootMat, 0, 0f, idleBob - reloadT * 0.18f, fireImpulse * 0.20f)
-        Matrix.rotateM(rootMat, 0, orbitPitchDeg.coerceIn(-45f, 55f) + fireImpulse * 12f, 1f, 0f, 0f)
+        Matrix.rotateM(rootMat, 0, orbitPitchDeg.coerceIn(-75f, 75f) + fireImpulse * 12f, 1f, 0f, 0f)
         Matrix.rotateM(rootMat, 0, orbitYawDeg, 0f, 1f, 0f)
         Matrix.rotateM(rootMat, 0, -reloadT * 28f, 0f, 0f, 1f)
         scenePass.draw(viewProjMat = vpMat, rootModelMat = rootMat, drawShadow = true, shadowYOffset = -0.62f, timeSec = elapsedSec)
     }
 
-    fun release() {
-        scenePass.release()
-    }
+    fun release() { scenePass.release() }
 }
 
 /**
- * Compose-embeddable GLES 3.0 Blaster Preview View with drag-to-orbit, live skins & animation preview.
+ * Compose-embeddable GLES 3.0 Blaster Workbench View with 360° orbit, pinch/button zoom,
+ * pan mode / two-finger pan, reset camera, live materials/colours/skins, and animations.
  */
 class ArmaxBlaster3dSurfaceView(
     context: Context,
@@ -785,6 +830,18 @@ class ArmaxBlaster3dSurfaceView(
     val previewRenderer = ArmaxBlaster3dRenderer(context, onTelemetry)
     private var lastX = 0f
     private var lastY = 0f
+    @Volatile
+    var panMode: Boolean = false
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                previewRenderer.zoomFactor = (previewRenderer.zoomFactor * detector.scaleFactor).coerceIn(0.55f, 3.2f)
+                return true
+            }
+        },
+    )
 
     init {
         setEGLContextClientVersion(3)
@@ -793,30 +850,28 @@ class ArmaxBlaster3dSurfaceView(
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
-    fun setBuild(build: BlasterBuild) {
-        previewRenderer.scenePass.requestBuild(build)
-    }
-
+    fun setBuild(build: BlasterBuild) { previewRenderer.scenePass.requestBuild(build) }
     fun setQualityProfile(profile: QualityProfile) {
         previewRenderer.scenePass.qualityProfile = profile
-        previewRenderer.autoSpin = profile.enableAnimations
+        if (!previewRenderer.inspectAnim) previewRenderer.autoSpin = profile.enableAnimations
     }
-
-    fun triggerFireAnim() {
-        previewRenderer.triggerFireAnim()
+    fun triggerFireAnim() { previewRenderer.triggerFireAnim() }
+    fun triggerReloadAnim() { previewRenderer.triggerReloadAnim() }
+    fun zoomBy(factor: Float) {
+        previewRenderer.zoomFactor = (previewRenderer.zoomFactor * factor).coerceIn(0.55f, 3.2f)
     }
-
-    fun triggerReloadAnim() {
-        previewRenderer.triggerReloadAnim()
-    }
+    fun resetCamera() { previewRenderer.resetCamera() }
+    fun setInspectAnim(enabled: Boolean) { previewRenderer.inspectAnim = enabled }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
                 previewRenderer.autoSpin = false
+                previewRenderer.inspectAnim = false
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -824,8 +879,15 @@ class ArmaxBlaster3dSurfaceView(
                 val dy = event.y - lastY
                 lastX = event.x
                 lastY = event.y
-                previewRenderer.orbitYawDeg += dx * 0.45f
-                previewRenderer.orbitPitchDeg = (previewRenderer.orbitPitchDeg + dy * 0.30f).coerceIn(-45f, 55f)
+                if (!scaleDetector.isInProgress) {
+                    if (panMode || event.pointerCount >= 2) {
+                        previewRenderer.panX = (previewRenderer.panX - dx * 0.004f).coerceIn(-1.2f, 1.2f)
+                        previewRenderer.panY = (previewRenderer.panY + dy * 0.004f).coerceIn(-0.9f, 0.9f)
+                    } else {
+                        previewRenderer.orbitYawDeg = (previewRenderer.orbitYawDeg + dx * 0.45f) % 360f
+                        previewRenderer.orbitPitchDeg = (previewRenderer.orbitPitchDeg + dy * 0.30f).coerceIn(-75f, 75f)
+                    }
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 parent?.requestDisallowInterceptTouchEvent(false)

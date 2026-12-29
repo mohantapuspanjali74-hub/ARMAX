@@ -106,6 +106,15 @@ ARMAX/
 
 ---
 
+## Build Your Blaster — 3D Weapon Workshop (`0.7.0-build-your-blaster`)
+
+- **Light Wars AR Research:** Documented in [`docs/BUILD_YOUR_BLASTER_RESEARCH.md`](docs/BUILD_YOUR_BLASTER_RESEARCH.md) — own-once modularity, strict cosmetic vs. mechanical balance, one-change stat diffing, and instant AR transition.
+- **Interactive 3D Workbench:** **360° orbit**, **pinch/button zoom (`0.55x–3.2x`)**, **pan mode / 2-finger pan**, **reset view**, **animated `INSPECT`**, **`FIRE` / `RELOAD` animations**, and one-tap **`AR PREVIEW`**.
+- **9 Real Modular Systems:** Swap `BODY` shell (`blaster{C,D,G,L}.glb`), `BARREL` (`Silencer_{1,2,3,long,Short}.obj`), `STOCK` (`Stock.obj`), `OPTIC` (Red Dot / Holo 2x / 4x / 8x), `MAG` (`clipA.glb`), `GRIP` (`Grip.obj`), `LASER` (`Flashlight.obj` + beam), and `DECOR` (`Bayonet`/`Bayonet_2`/`Bipod`/`Tripod`/`foamBulletB.glb`), plus **6 Materials**, **8 Colour Swatches**, and **90 Skins**.
+- **Offline Build CRUD & Sharing:** Save, Rename, Duplicate, Delete, Equip, Compare (8 balanced stats with signed `+`/`−` deltas), Reset, and Export/Import offline `ARMAX-B1:` codes via SQLite & Android Share Sheet.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

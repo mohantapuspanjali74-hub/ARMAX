@@ -2,6 +2,23 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.7.0-build-your-blaster] — 2026-12-29 (Prompt 7)
+
+### Added
+- **Light Wars AR Research (`docs/BUILD_YOUR_BLASTER_RESEARCH.md`):** Analyzed Build Your Blaster workflow (own-once modularity, mechanical vs cosmetic separation, one-change stat comparison, compatibility gating) and designed an offline-first ARMAX workshop.
+- **Full Modular Part Bundle (`app/src/main/assets/models/`):** Added CC0 Quaternius `Stock`, `Silencer_2`, `Silencer_3`, `Bayonet`, `Bayonet_2`, `Bipod`, `Tripod` (`.obj`/`.mtl`) plus Kenney alternate body shells `blaster{C,D,G,L}.glb` and `foamBulletB.glb` (now **23 weapon frames + 11 Kenney `.glb` bodies + 15 attachments + `clipA.glb`**).
+- **Expanded Modular Catalog, Materials, Colours & 8-Stat Balance (`:core-game/WeaponCatalog.kt`):**
+  - 8 real 3D slots: `BODY`, `BARREL`, `STOCK`, `OPTIC` (Red Dot / Holo 2x / 4x / 8x), `MAG`, `GRIP`, `LASER`, `DECOR` + 6 `WeaponMaterialPreset`s + 8 `WeaponColorSwatch`es + 90 procedural skins.
+  - Added `stabilityRating`, `compareBuilds()` signed `+`/`−` diffs across **Accuracy, Recoil, Fire Rate, Reload Time, Range, Stability, Magazine Capacity, ADS Speed** (plus Damage), and offline `BuildShareCodec` (`ARMAX-B1:<base64url>`).
+- **SQLite Build CRUD (`:core-data/ArmaxLocalDatabase.kt`):** Added `SavedLoadoutRecord`, `listLoadoutPresets`, `saveLoadoutPreset`, `renameLoadoutPreset`, `deleteLoadoutPreset`, `duplicateLoadoutPreset`, and `setActiveLoadoutPreset` (survives restarts offline).
+- **Interactive 3D Workbench (`:core-render/Armax3dViews.kt`):** Added **360° orbit**, **pinch/button zoom (`0.55x–3.2x`)**, **Pan mode / 2-finger pan**, **Reset View**, **animated `INSPECT` mode**, `FIRE`/`RELOAD` animation triggers, real 3D mounts for `BODY`/`STOCK`/`MAG`/`DECORATIVE`, and live Material/Colour shader overrides.
+- **Premium Workshop UI (`:feature-blaster/BlasterBuilderScreen.kt`):** 5-tab rail (`ARMORY`, `PARTS`, `FINISH`, `SAVED`, `COMPARE`), `AR PREVIEW` button launching live CameraX view with custom build, Android Clipboard + Share Sheet export, offline `ARMAX-B1:` import dialog, and live diff deltas.
+- **Unit Tests:** Added `BlasterBuilderSystemTest` (`:core-game`) and expanded `All30ModelsParseTest` (`:core-render`) to parse every unique modular attachment model.
+
+### Verified
+- All 8 module test tasks (15 test classes, **37 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`118,790,064` bytes; verified 23 weapon `.obj`s, 11 Kenney `.glb` bodies, 15 attachment `.obj`s, `clipA.glb`, and `foamBulletB.glb` inside APK).
+- Note: Physical on-device touch/zoom/pan/FPS QA on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.6.0-weapon-combat-system] — 2026-12-29 (Prompt 6)
 
 ### Added

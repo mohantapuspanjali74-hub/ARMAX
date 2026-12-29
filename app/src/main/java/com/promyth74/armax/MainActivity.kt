@@ -1,5 +1,8 @@
 package com.promyth74.armax
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -63,6 +66,7 @@ import com.promyth74.armax.core.theme.ArmaxColors
 import com.promyth74.armax.core.theme.ArmaxTheme
 import com.promyth74.armax.core.theme.TacticalTopoBackground
 import com.promyth74.armax.feature.blaster.BlasterBuilderScreen
+import com.promyth74.armax.feature.blaster.SavedBuildEntry
 import com.promyth74.armax.feature.hud.TacticalHudPreviewScreen
 import com.promyth74.armax.feature.lobby.GameModesScreen
 import com.promyth74.armax.feature.lobby.LanLobbyPlaceholderScreen
@@ -150,12 +154,18 @@ private fun ArmaxAppShell(
     var selectedMode by remember { mutableStateOf(GameMode.SOLO_OPS) }
     var settings by remember { mutableStateOf(ArmaxSettings()) }
     var activeBuild by remember { mutableStateOf(BlasterBuild(WeaponCatalog.weapons.first().id)) }
+    var savedLoadouts by remember { mutableStateOf<List<SavedBuildEntry>>(emptyList()) }
     var playerProfile by remember { mutableStateOf(PlayerProfileRecord()) }
     var recentMatches by remember { mutableStateOf<List<MatchHistoryRecord>>(emptyList()) }
     var bundledAssetCount by remember { mutableIntStateOf(0) }
     var customAssetCount by remember { mutableIntStateOf(0) }
     var customAssetsKb by remember { mutableLongStateOf(0L) }
     var catalogueCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+
+    fun loadSavedBuildsSync(): List<SavedBuildEntry> =
+        container.database.listLoadoutPresets().map { rec ->
+            SavedBuildEntry(rec.id, rec.name, rec.frameId, rec.build, rec.isActive)
+        }
 
     var loadingProgress by remember { mutableFloatStateOf(0f) }
     var loadingStatus by remember { mutableStateOf("Starting...") }
@@ -250,6 +260,7 @@ private fun ArmaxAppShell(
                 playerProfile = container.database.getOrCreateProfile()
                 recentMatches = container.database.recentMatches(8)
                 customAssetCount = container.database.customAssetCount()
+                savedLoadouts = loadSavedBuildsSync()
             }
             delay(160)
 
@@ -411,10 +422,60 @@ private fun ArmaxAppShell(
                             ArmaxRoute.Blaster -> BlasterBuilderScreen(
                                 build = activeBuild,
                                 qualityProfile = effectiveQuality,
+                                savedBuilds = savedLoadouts,
                                 onUpdateBuild = { next ->
                                     activeBuild = next
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
                                 },
+                                onSaveNewBuild = { name, buildToSave ->
+                                    activeBuild = buildToSave
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.saveLoadoutPreset(name, buildToSave, setActive = true)
+                                        container.settingsStore.writeActiveBuild(buildToSave)
+                                        savedLoadouts = loadSavedBuildsSync()
+                                    }
+                                },
+                                onRenameBuild = { id, newName ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.renameLoadoutPreset(id, newName)
+                                        savedLoadouts = loadSavedBuildsSync()
+                                    }
+                                },
+                                onDeleteBuild = { id ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.deleteLoadoutPreset(id)
+                                        savedLoadouts = loadSavedBuildsSync()
+                                    }
+                                },
+                                onDuplicateBuild = { id ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.duplicateLoadoutPreset(id)
+                                        savedLoadouts = loadSavedBuildsSync()
+                                    }
+                                },
+                                onEquipSavedBuild = { entry ->
+                                    activeBuild = entry.build
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.setActiveLoadoutPreset(entry.id)
+                                        container.settingsStore.writeActiveBuild(entry.build)
+                                        savedLoadouts = loadSavedBuildsSync()
+                                    }
+                                },
+                                onShareBuildCode = { title, code ->
+                                    runCatching {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("ARMAX Build", code))
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "ARMAX Blaster Build: $title")
+                                            putExtra(Intent.EXTRA_TEXT, code)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, "Share ARMAX Build"))
+                                    }.onFailure { err ->
+                                        ArmaxLogger.w("SHARE", "Build share intent unavailable: ${err.message}")
+                                    }
+                                },
+                                onLaunchArPreview = { openHudWithOptionalCamera() },
                             )
                             ArmaxRoute.Profile -> ProfileScreen(
                                 profile = playerProfile,

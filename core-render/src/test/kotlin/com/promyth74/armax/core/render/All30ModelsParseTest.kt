@@ -31,4 +31,23 @@ class All30ModelsParseTest {
             assertTrue("Weapon ${w.id} has empty bounds", parsed.maxExtent > 0f)
         }
     }
+
+    @Test
+    fun `parses all unique modular attachment body stock mag and decorative models`() {
+        val uniquePaths = WeaponCatalog.attachments.mapNotNull { att ->
+            val asset = att.modelAsset ?: return@mapNotNull null
+            if (asset.startsWith("models/")) asset else "models/attachments/$asset"
+        }.toSet()
+        assertTrue(uniquePaths.size >= 15)
+        for (rel in uniquePaths) {
+            val file = assetFile(rel)
+            val parsed = if (rel.endsWith(".glb")) {
+                GlbParser.parse(rel, file.readBytes())
+            } else {
+                val mtl = File(file.absolutePath.substringBeforeLast('.') + ".mtl")
+                ObjParser.parse(rel, file.readText(), if (mtl.exists()) mtl.readText() else null)
+            }
+            assertTrue("Attachment $rel parsed zero triangles", parsed.triangleCount > 4)
+        }
+    }
 }

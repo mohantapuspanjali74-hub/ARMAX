@@ -35,7 +35,7 @@
 | ID | Feature | Module(s) | Status | Verification / Notes |
 |---|---|---|---|---|
 | GMP-01 | Data-driven 30-weapon catalog across 6 categories (6 AR, 5 SMG, 4 Pistol, 4 Shotgun, 4 Sniper, 7 Special) + 90 procedural skins (3/weapon, 10 themes) | `:core-game`, `:core-render` | `UNIT_TESTED` | `WeaponCatalog30Test` & `All30ModelsParseTest` passed; 30 unique CC0 3D models verified inside APK |
-| GMP-02 | **Build Your Blaster** modular slot math + compatibility gating + balancing config | `:core-game`, `:feature-blaster` | `UNIT_TESTED` | `WeaponAndSurvivalTest` & `WeaponCatalog30Test` passed |
+| GMP-02 | **Build Your Blaster** modular slots (Body, Barrel, Stock, Optic/Red Dot/Holo/Scope, Mag, Grip, Laser, Decorative), Materials, Colours, Skins, compatibility rules & 8-stat compare | `:core-game`, `:feature-blaster` | `UNIT_TESTED` | `BlasterBuilderSystemTest` & `WeaponCatalog30Test` passed; `BuildShareCodec` (`ARMAX-B1:`) tested |
 | GMP-03 | Scope zoom levels & recoil/ADS sensitivity math (Iron, Red Dot, 2x, 4x, 8x) | `:core-game`, `:core-render` | `UNIT_TESTED` | Hooked to live GLES OES `uZoom` & weapon ADS transition |
 | GMP-04 | Damage, Armor, Healing (Bandage/Medkit/Boost), DBNO, Revive, Death, Respawn & Recall state machine | `:core-game`, `:feature-hud` | `UNIT_TESTED` | `WeaponAndSurvivalTest` & `WeaponCatalog30Test` passed; live in combat HUD |
 | GMP-05 | Battle Royale 5-phase Safe Zone shrinking math | `:core-game` | `UNIT_TESTED` | `WeaponAndSurvivalTest` passed |
@@ -79,7 +79,7 @@
 | AUD-02 | Per-event `VibrationEffect` haptics controller scaled by weapon recoil | `:core-audio`, `:feature-hud` | `VERIFIED` | Wired to `CombatSessionEngine` fire/hit events |
 | AUD-03 | Optional `google/oboe` low-latency C++ backend | `:core-audio` | `PLANNED` | Phase 5 evaluation |
 | DAT-01 | Real DataStore Preferences settings & active blaster build (incl. `skinId`) persistence | `:core-data` | `VERIFIED` | `DataStoreArmaxSettingsStore` wired on app startup/updates |
-| DAT-02 | Local SQLite DB (`player_profile`, `blaster_loadouts`, `match_history`, `custom_assets`) | `:core-data` | `VERIFIED` | `ArmaxLocalDatabase` (SQLiteOpenHelper v1, zero KSP risk; Room migration seam preserved) |
+| DAT-02 | Local SQLite DB (`player_profile`, `blaster_loadouts` w/ full CRUD, `match_history`, `custom_assets`) | `:core-data` | `VERIFIED` | `ArmaxLocalDatabase` (SQLiteOpenHelper v1, zero KSP risk; Save/Rename/Dup/Del/Equip survive restarts) |
 | DAT-03 | Validated SAF asset manager & `AssetCatalogue` (`MODEL`/`TEXTURE`/`SKIN`/`FONT`/`AUDIO`/`UI_THEME` + strict script blocking) | `:core-data`, `:core-common` | `UNIT_TESTED` | `AssetSecurityValidator` tested in `MeshPipelineTest`; rejects `.js`/`.py`/`.sh`/`.dex`/`.so`/`.apk` etc.; never executes imported scripts |
 
 ## 6. UI Screens & Tactical Design (`:core-theme`, `:feature-*`)
@@ -89,7 +89,7 @@
 | UI-01 | Original ARMAX Tactical Dark + Crimson + Amber theme & procedural topo Canvas | `:core-theme` | `VERIFIED` | Active across Splash, Loading, Menu, Modes, Blaster, Profile & Settings |
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-03 | `GameModesScreen` + `ProfileScreen` (callsign, XP, hardware diagnostics, log viewer) + `LanLobbyPlaceholderScreen` | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
-| UI-04 | Build Your Blaster / Armory screen (30-weapon category filter, live drag-to-orbit 3D preview, 3-skin swatch picker, fire/reload anim triggers, compatibility-gated mods) | `:feature-blaster` | `VERIFIED` | Previews live CC0 3D models & procedural skins; persists build + skin via DataStore |
+| UI-04 | Build Your Blaster 3D Workshop (360° orbit, zoom, pan, inspect/fire/reload anims, AR preview, 8 slots, materials/colours/skins, SQLite CRUD, 8-stat Compare, `ARMAX-B1:` Share/Import) | `:feature-blaster` | `VERIFIED` | Compiled & packaged with all 23 weapon frames, 11 Kenney `.glb` bodies & 15 attachments (on-device touch/FPS QA pending) |
 | UI-05 | Live AR Combat HUD (animated 3D first-person weapon w/ skin, switch/reload/burst/RPM, ammo & reserve, survival HP/armor/death/respawn, pose skeleton/hitboxes, pooled FX) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with all 30 weapon models & MediaPipe `.task` |
 | UI-06 | 7-tab Settings screen (Graphics/Adaptive, Controls, AR Mode + Pose controls, Audio, Haptics, Storage/Asset Catalogue + Meshy 9-step checklist, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
 | UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash & particles; AR safety dialog planned |
@@ -97,4 +97,4 @@
 
 ---
 
-*Last updated: Prompt 6 (2026-12-29)*
+*Last updated: Prompt 7 (2026-12-29)*
