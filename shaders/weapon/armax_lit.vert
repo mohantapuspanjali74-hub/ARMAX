@@ -9,10 +9,12 @@ uniform mat4 uMvpMatrix;
 uniform mat4 uModelMatrix;
 
 out vec3 vWorldNormal;
+out vec3 vLocalPos;
 out vec2 vTexCoord;
 
 void main() {
     vWorldNormal = normalize(mat3(uModelMatrix) * aNormal);
+    vLocalPos = aPosition;
     vTexCoord = aTexCoord;
     gl_Position = uMvpMatrix * vec4(aPosition, 1.0);
 }

@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.promyth74.armax.core.audio.ArmaxHapticsController
+import com.promyth74.armax.core.audio.ProceduralSoundPoolEngine
+import com.promyth74.armax.core.audio.SfxCue
 import com.promyth74.armax.core.camera.ArmaxPermissionHelper
 import com.promyth74.armax.core.camera.CameraStreamConfig
 import com.promyth74.armax.core.camera.CameraXArmaxController
@@ -55,12 +57,17 @@ import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.CombatHitZone
+import com.promyth74.armax.core.game.CombatSessionEngine
 import com.promyth74.armax.core.game.EliminationNotification
+import com.promyth74.armax.core.game.FireAttemptResult
+import com.promyth74.armax.core.game.FireAttemptStatus
 import com.promyth74.armax.core.game.HitboxConfig
+import com.promyth74.armax.core.game.LifeState
 import com.promyth74.armax.core.game.LocalMatchAuthority
 import com.promyth74.armax.core.game.ScopeTier
 import com.promyth74.armax.core.game.TeamSide
 import com.promyth74.armax.core.game.WeaponCatalog
+import com.promyth74.armax.core.game.WeaponSfxId
 import com.promyth74.armax.core.game.WeaponStats
 import com.promyth74.armax.core.render.ArmaxCameraGlSurfaceView
 import com.promyth74.armax.core.render.ParticleKind
@@ -110,6 +117,7 @@ fun UniversalArCombatScreen(
     hapticsEnabled: Boolean,
     onExit: () -> Unit,
     blasterBuild: BlasterBuild = BlasterBuild(WeaponCatalog.weapons.first().id),
+    sfxVolume: Float = 0.85f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -124,8 +132,16 @@ fun UniversalArCombatScreen(
     val imuProvider = remember { ImuTrackingProvider(context) }
     val backendManager = remember(deviceProfile) { ArBackendManager(deviceProfile, imuProvider) }
     val haptics = remember { ArmaxHapticsController(context) }
+    val audioEngine = remember { ProceduralSoundPoolEngine() }
+    val combatEngine = remember {
+        CombatSessionEngine(
+            initialPrimary = blasterBuild,
+            initialSecondary = BlasterBuild(if (blasterBuild.frameId == "pis_tactical") "smg_mp5" else "pis_tactical"),
+        )
+    }
     val particleEngine = remember { ParticleSystemEngine(qualityProfile.maxParticles) }
     var particleFrameTick by remember { mutableLongStateOf(0L) }
+    var combatUiTick by remember { mutableLongStateOf(0L) }
 
     val cameraState by cameraController.runtimeState.collectAsState()
     val poseSnapshot by poseEngine.snapshot.collectAsState()
@@ -144,7 +160,6 @@ fun UniversalArCombatScreen(
 
     var poseState by remember { mutableStateOf(PoseState(source = imuProvider.activeSource)) }
     var visionFrame by remember { mutableStateOf(ScreenSpaceVisionFrame()) }
-    var ammo by remember(weaponStats.magCapacity) { mutableIntStateOf(weaponStats.magCapacity) }
     var score by remember { mutableIntStateOf(0) }
     var adsActive by remember { mutableStateOf(false) }
 
@@ -172,6 +187,164 @@ fun UniversalArCombatScreen(
 
     var glViewRef by remember { mutableStateOf<ArmaxCameraGlSurfaceView?>(null) }
 
+    // Reactive read of combat engine state keyed on tick
+    val _tick = combatUiTick
+    val activeWeapon = combatEngine.activeWeapon
+    val activeSkin = combatEngine.activeSkin
+    val (activeStats, activeScope) = combatEngine.activeStatsAndScope
+    val activeSlot = combatEngine.activeSlot
+    val secondaryWeapon = WeaponCatalog.weaponById(combatEngine.secondarySlot.build.frameId)
+    val playerVitals = combatEngine.vitals
+
+    fun mapSfx(id: WeaponSfxId): SfxCue = when (id) {
+        WeaponSfxId.FIRE_RIFLE -> SfxCue.FIRE_RIFLE
+        WeaponSfxId.FIRE_SMG -> SfxCue.FIRE_SMG
+        WeaponSfxId.FIRE_PISTOL -> SfxCue.FIRE_PISTOL
+        WeaponSfxId.FIRE_SHOTGUN -> SfxCue.FIRE_SHOTGUN
+        WeaponSfxId.FIRE_SNIPER -> SfxCue.FIRE_SNIPER
+        WeaponSfxId.FIRE_LAUNCHER -> SfxCue.FIRE_LAUNCHER
+        WeaponSfxId.FIRE_ENERGY -> SfxCue.FIRE_ENERGY
+        WeaponSfxId.FIRE_PLASMA -> SfxCue.FIRE_PLASMA
+        WeaponSfxId.FIRE_LASER -> SfxCue.FIRE_LASER
+        WeaponSfxId.FIRE_RAIL -> SfxCue.FIRE_RAIL
+        WeaponSfxId.FIRE_HEAVY -> SfxCue.FIRE_HEAVY
+    }
+
+    fun emitPopup(text: String, color: Color) {
+        popupCounter += 1L
+        damagePopups.add(DamagePopup(popupCounter, text, color, System.currentTimeMillis()))
+    }
+
+    val effectiveFovH = (66f / if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
+    val effectiveFovV = (40f / if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
+    val projectedTargets = targets.map { t ->
+        AngularTargetProjector.project(t, poseState.yawDeg, poseState.pitchDeg, effectiveFovH, effectiveFovV)
+    }
+
+    fun handleFiredShot(shot: FireAttemptResult, now: Long) {
+        muzzleFlashAlpha = if (reducedFlashEnabled) 0.35f else (0.78f * shot.weapon.muzzle.flashScale).coerceAtMost(1.0f)
+        recoilKick = (shot.recoilKick * 1.4f).coerceIn(0.45f, 1.35f)
+        haptics.pulseFire(hapticsEnabled, shot.recoilKick)
+        audioEngine.playSfx(mapSfx(shot.weapon.sfxId), volume = sfxVolume, pitchScale = shot.weapon.sfxPitchScale)
+
+        val muzzleNx = if (adsActive) 0.50f else 0.70f
+        val muzzleNy = if (adsActive) 0.72f else 0.75f
+        particleEngine.spawnShot(
+            muzzleX = muzzleNx,
+            muzzleY = muzzleNy,
+            targetX = 0.50f,
+            targetY = 0.50f,
+            reducedFlash = reducedFlashEnabled,
+            projectileColor = shot.skin.tracerTintArgb,
+        )
+        particleFrameTick += 1L
+
+        val totalPelletMultiplier = shot.pelletCount.coerceAtLeast(1)
+        val shotStats = if (totalPelletMultiplier > 1) {
+            shot.stats.copy(damage = shot.stats.damage * totalPelletMultiplier)
+        } else {
+            shot.stats
+        }
+
+        // Priority 1: 9-step offline MediaPipe Pose hit registration against live humans
+        if (poseSnapshot.trackedPeople.isNotEmpty()) {
+            val hitEvent = hitResolver.resolveShot(
+                crosshairX = 0.5f,
+                crosshairY = 0.5f,
+                trackedPeople = poseSnapshot.trackedPeople,
+                weaponStats = shotStats,
+                shooterId = "local",
+                shooterTeam = playerTeam,
+                friendlyFireEnabled = friendlyFireEnabled,
+                config = hitboxConfig,
+                nowMs = now,
+            )
+            if (hitEvent.hitZone != CombatHitZone.MISS) {
+                if (hitEvent.blockedByFriendlyFire) {
+                    hitMarkerColor = ArmaxColors.Cyan
+                    hitMarkerAlpha = 1.0f
+                    emitPopup("FRIENDLY BLOCKED", ArmaxColors.Cyan)
+                } else {
+                    combatEngine.recordHitConfirmed()
+                    val elim = matchAuthority.submitHit(hitEvent)
+                    hitMarkerColor = if (hitEvent.isCrit) ArmaxColors.Amber else Color.White
+                    hitMarkerAlpha = 1.0f
+                    haptics.pulseHit(hapticsEnabled, hitEvent.isCrit)
+                    score += if (hitEvent.isCrit) 150 else 75
+                    if (elim != null) {
+                        audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                        particleEngine.spawnElimination(0.5f, 0.5f)
+                        lastElimination = elim
+                        lastEliminationAtMs = now
+                    } else {
+                        audioEngine.playSfx(if (hitEvent.isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                        particleEngine.spawnHit(0.5f, 0.5f, isCrit = hitEvent.isCrit)
+                    }
+                    emitPopup(
+                        text = if (hitEvent.isCrit) "HEADSHOT ${hitEvent.damage}" else "${hitEvent.hitZone.label} ${hitEvent.damage}",
+                        color = hitMarkerColor,
+                    )
+                }
+                combatUiTick += 1L
+                return
+            }
+        }
+
+        // Priority 2: Angular camera-relative training drone fallback (supports AoE launcher splash!)
+        val hitRadius = if (shot.splashRadiusNorm > 0f) shot.splashRadiusNorm else 0.085f
+        val droneHits = if (shot.splashRadiusNorm > 0f) {
+            projectedTargets.filter { AngularTargetProjector.isWithinHitReticle(it, radius = hitRadius) }
+        } else {
+            listOfNotNull(projectedTargets.firstOrNull { AngularTargetProjector.isWithinHitReticle(it, radius = hitRadius) })
+        }
+
+        droneHits.forEach { droneHit ->
+            combatEngine.recordHitConfirmed()
+            val isCrit = AngularTargetProjector.isWithinHitReticle(droneHit, radius = 0.045f)
+            val dmg = if (isCrit) (shotStats.damage * shot.stats.headshotMultiplier).toInt() else shotStats.damage
+            hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
+            hitMarkerAlpha = 1.0f
+            haptics.pulseHit(hapticsEnabled, isCrit)
+            score += if (isCrit) 150 else 75
+            emitPopup(if (isCrit) "CRIT $dmg" else "$dmg", hitMarkerColor)
+            val idx = targets.indexOfFirst { it.id == droneHit.target.id }
+            if (idx >= 0) {
+                val nextHp = targets[idx].hp - dmg
+                if (nextHp <= 0) {
+                    audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                    particleEngine.spawnElimination(droneHit.screenX, droneHit.screenY)
+                    val newBearing = ((targets[idx].bearingDeg + 115f) % 360f) - 180f
+                    targets[idx] = targets[idx].copy(bearingDeg = newBearing, hp = targets[idx].maxHp)
+                    lastElimination = EliminationNotification(idx + 1, TeamSide.NONE, if (isCrit) CombatHitZone.HEAD else CombatHitZone.TORSO, now, "DRONE ELIMINATED • +150")
+                    lastEliminationAtMs = now
+                } else {
+                    audioEngine.playSfx(if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                    particleEngine.spawnHit(droneHit.screenX, droneHit.screenY, isCrit = isCrit)
+                    targets[idx] = targets[idx].copy(hp = nextHp)
+                }
+            }
+        }
+        combatUiTick += 1L
+    }
+
+    fun fireShot() {
+        val now = System.currentTimeMillis()
+        val attempt = combatEngine.tryFire(nowMs = now, isAds = adsActive)
+        when (attempt.status) {
+            FireAttemptStatus.FIRED -> handleFiredShot(attempt, now)
+            FireAttemptStatus.EMPTY_MAG -> {
+                audioEngine.playSfx(SfxCue.DRY_FIRE, sfxVolume)
+                emitPopup("EMPTY — RELOAD", ArmaxColors.Amber)
+                combatEngine.startReload()
+                audioEngine.playSfx(SfxCue.RELOAD, sfxVolume)
+                combatUiTick += 1L
+            }
+            FireAttemptStatus.RELOADING -> emitPopup("RELOADING...", ArmaxColors.Cyan)
+            FireAttemptStatus.PLAYER_DOWN -> emitPopup("ELIMINATED — RESPAWN", ArmaxColors.Crimson)
+            else -> Unit
+        }
+    }
+
     // Configure CameraX & start offline MediaPipe Pose Landmarker
     LaunchedEffect(qualityProfile, poseDelegatePreference, hasCameraPermission) {
         cameraController.configure(CameraStreamConfig.fromQuality(qualityProfile))
@@ -187,16 +360,18 @@ fun UniversalArCombatScreen(
         poseEngine.updateHitboxConfig(hitboxConfig)
     }
 
-    LaunchedEffect(adsActive, scopeTier) {
-        glViewRef?.arRenderer?.scopeZoom = if (adsActive) scopeTier.zoomFactor.coerceAtLeast(1.25f) else 1.0f
-        glViewRef?.arRenderer?.dimFactor = if (adsActive && scopeTier != ScopeTier.IRON) 0.92f else 1.0f
+    LaunchedEffect(adsActive, activeScope) {
+        glViewRef?.arRenderer?.scopeZoom = if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.25f) else 1.0f
+        glViewRef?.arRenderer?.dimFactor = if (adsActive && activeScope != ScopeTier.IRON) 0.92f else 1.0f
         glViewRef?.arRenderer?.adsBlend = if (adsActive) 1.0f else 0.0f
     }
 
     LaunchedEffect(blasterBuild, qualityProfile) {
+        combatEngine.updateLoadout(blasterBuild)
         particleEngine.applyQualityProfile(qualityProfile)
-        glViewRef?.arRenderer?.setBlasterBuild(blasterBuild)
+        glViewRef?.arRenderer?.setBlasterBuild(combatEngine.activeSlot.build)
         glViewRef?.arRenderer?.setQualityProfile(qualityProfile)
+        combatUiTick += 1L
     }
 
     DisposableEffect(Unit) {
@@ -207,13 +382,22 @@ fun UniversalArCombatScreen(
             glViewRef?.releaseRenderer()
             visionTracker.reset()
             particleEngine.clear()
+            audioEngine.release()
         }
     }
 
-    // 60 Hz UI animation, particle physics & IMU loop
+    // 60 Hz UI animation, weapon timers, burst queue, particle physics & IMU loop
     LaunchedEffect(Unit) {
         while (true) {
+            val now = System.currentTimeMillis()
             poseState = imuProvider.currentPose()
+            val burstShot = combatEngine.tick(dtSec = 0.016f, nowMs = now, isAds = adsActive)
+            if (burstShot != null && burstShot.status == FireAttemptStatus.FIRED) {
+                handleFiredShot(burstShot, now)
+            }
+            if (combatEngine.animPhase != com.promyth74.armax.core.game.WeaponAnimPhase.IDLE) {
+                combatUiTick += 1L
+            }
             if (muzzleFlashAlpha > 0f) muzzleFlashAlpha = (muzzleFlashAlpha - 0.18f).coerceAtLeast(0f)
             if (hitMarkerAlpha > 0f) hitMarkerAlpha = (hitMarkerAlpha - 0.08f).coerceAtLeast(0f)
             if (damageVignetteAlpha > 0f) damageVignetteAlpha = (damageVignetteAlpha - 0.045f).coerceAtLeast(0f)
@@ -223,113 +407,18 @@ fun UniversalArCombatScreen(
                 r.recoilKick = recoilKick
                 r.swayRollDeg = poseState.rollDeg
                 r.swayPitchDeg = poseState.pitchDeg
+                r.reloadProgress = combatEngine.reloadProgress
+                r.switchProgress = combatEngine.switchProgress
             }
             if (particleEngine.activeCount > 0) {
                 particleEngine.step(0.016f)
                 particleFrameTick += 1L
             }
-            val now = System.currentTimeMillis()
             damagePopups.removeAll { now - it.createdAtMs > 850L }
             if (lastElimination != null && now - lastEliminationAtMs > 2200L) {
                 lastElimination = null
             }
             delay(16L)
-        }
-    }
-
-    val effectiveFovH = (66f / if (adsActive) scopeTier.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
-    val effectiveFovV = (40f / if (adsActive) scopeTier.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
-    val projectedTargets = targets.map { t ->
-        AngularTargetProjector.project(t, poseState.yawDeg, poseState.pitchDeg, effectiveFovH, effectiveFovV)
-    }
-
-    fun emitPopup(text: String, color: Color) {
-        popupCounter += 1L
-        damagePopups.add(DamagePopup(popupCounter, text, color, System.currentTimeMillis()))
-    }
-
-    fun fireShot() {
-        if (ammo <= 0) return
-        ammo -= 1
-        muzzleFlashAlpha = if (reducedFlashEnabled) 0.35f else 0.9f
-        recoilKick = 1.0f
-        haptics.pulseFire(hapticsEnabled)
-        val muzzleNx = if (adsActive) 0.50f else 0.70f
-        val muzzleNy = if (adsActive) 0.72f else 0.75f
-        particleEngine.spawnShot(
-            muzzleX = muzzleNx,
-            muzzleY = muzzleNy,
-            targetX = 0.50f,
-            targetY = 0.50f,
-            reducedFlash = reducedFlashEnabled,
-        )
-        particleFrameTick += 1L
-        val now = System.currentTimeMillis()
-
-        // Priority 1: 9-step offline MediaPipe Pose hit registration against live humans
-        if (poseSnapshot.trackedPeople.isNotEmpty()) {
-            val hitEvent = hitResolver.resolveShot(
-                crosshairX = 0.5f,
-                crosshairY = 0.5f,
-                trackedPeople = poseSnapshot.trackedPeople,
-                weaponStats = weaponStats,
-                shooterId = "local",
-                shooterTeam = playerTeam,
-                friendlyFireEnabled = friendlyFireEnabled,
-                config = hitboxConfig,
-                nowMs = now,
-            )
-            if (hitEvent.hitZone != CombatHitZone.MISS) {
-                if (hitEvent.blockedByFriendlyFire) {
-                    hitMarkerColor = ArmaxColors.Cyan
-                    hitMarkerAlpha = 1.0f
-                    emitPopup("FRIENDLY BLOCKED", ArmaxColors.Cyan)
-                } else {
-                    val elim = matchAuthority.submitHit(hitEvent)
-                    hitMarkerColor = if (hitEvent.isCrit) ArmaxColors.Amber else Color.White
-                    hitMarkerAlpha = 1.0f
-                    haptics.pulseHit(hapticsEnabled, hitEvent.isCrit)
-                    score += if (hitEvent.isCrit) 150 else 75
-                    if (elim != null) {
-                        particleEngine.spawnElimination(0.5f, 0.5f)
-                        lastElimination = elim
-                        lastEliminationAtMs = now
-                    } else {
-                        particleEngine.spawnHit(0.5f, 0.5f, isCrit = hitEvent.isCrit)
-                    }
-                    emitPopup(
-                        text = if (hitEvent.isCrit) "HEADSHOT ${hitEvent.damage}" else "${hitEvent.hitZone.label} ${hitEvent.damage}",
-                        color = hitMarkerColor,
-                    )
-                }
-                return
-            }
-        }
-
-        // Priority 2: Angular camera-relative training drone fallback
-        val droneHit = projectedTargets.firstOrNull { AngularTargetProjector.isWithinHitReticle(it) }
-        if (droneHit != null) {
-            val isCrit = AngularTargetProjector.isWithinHitReticle(droneHit, radius = 0.045f)
-            val dmg = if (isCrit) (weaponStats.damage * 2) else weaponStats.damage
-            hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
-            hitMarkerAlpha = 1.0f
-            haptics.pulseHit(hapticsEnabled, isCrit)
-            score += if (isCrit) 150 else 75
-            emitPopup(if (isCrit) "CRIT $dmg" else "$dmg", hitMarkerColor)
-            val idx = targets.indexOfFirst { it.id == droneHit.target.id }
-            if (idx >= 0) {
-                val nextHp = targets[idx].hp - dmg
-                if (nextHp <= 0) {
-                    particleEngine.spawnElimination(droneHit.screenX, droneHit.screenY)
-                    val newBearing = ((targets[idx].bearingDeg + 115f) % 360f) - 180f
-                    targets[idx] = targets[idx].copy(bearingDeg = newBearing, hp = targets[idx].maxHp)
-                    lastElimination = EliminationNotification(idx + 1, TeamSide.NONE, if (isCrit) CombatHitZone.HEAD else CombatHitZone.TORSO, now, "DRONE ELIMINATED • +150")
-                    lastEliminationAtMs = now
-                } else {
-                    particleEngine.spawnHit(droneHit.screenX, droneHit.screenY, isCrit = isCrit)
-                    targets[idx] = targets[idx].copy(hp = nextHp)
-                }
-            }
         }
     }
 
@@ -673,44 +762,97 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 5) Bottom-Left Vitals & Weapon Info
+        // 5) Bottom-Left Vitals, Active Weapon & Skin Info
         HolographicPanel(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(18.dp),
-            accentColor = ArmaxColors.Cyan,
+            accentColor = if (playerVitals.lifeState == LifeState.ELIMINATED) ArmaxColors.Crimson else Color(activeSkin.accentArgb),
             lowEndMode = qualityProfile == QualityProfile.LOW,
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text("HP 100  •  ARMOR 50  •  ELIM ${matchAuthority.totalEliminations}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                Text("$weaponName • ${scopeTier.label} (${scopeTier.zoomFactor}x) • FX ${particleEngine.activeCount}/${particleEngine.capacity}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                Text(
+                    text = "HP ${playerVitals.health}  •  ARMOR ${playerVitals.armor}  •  ELIM ${matchAuthority.totalEliminations}  •  ${playerVitals.lifeState.name}",
+                    color = if (playerVitals.lifeState == LifeState.ELIMINATED) ArmaxColors.Crimson else ArmaxColors.Cyan,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Text(
+                    text = "${activeWeapon.code} ${activeWeapon.name} (${activeWeapon.fireMode.label}) • ${activeSkin.displayName}",
+                    color = ArmaxColors.TextPrimary,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "OPTIC ${activeScope.label} (${activeScope.zoomFactor}x) • FX ${particleEngine.activeCount}/${particleEngine.capacity} • ${combatEngine.animPhase.name}",
+                    color = ArmaxColors.TextSecondary,
+                    fontSize = 9.sp,
+                )
             }
         }
 
-        // 6) Bottom-Right Fire / ADS / Reload
+        // 6) Bottom-Right Fire / ADS / Reload / Switch / Respawn
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HudControlPill("RELOAD", ammo == 0) { ammo = weaponStats.magCapacity }
-            HudControlPill(if (adsActive) "ADS ON" else "ADS", adsActive) { adsActive = !adsActive }
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(ArmaxColors.Crimson.copy(alpha = 0.9f))
-                    .border(2.dp, Color.White.copy(alpha = 0.78f), CircleShape)
-                    .clickable { fireShot() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("FIRE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                    Text("$ammo/${weaponStats.magCapacity}", color = Color.White.copy(alpha = 0.92f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            if (playerVitals.lifeState == LifeState.ELIMINATED) {
+                HudControlPill("RESPAWN", true) {
+                    combatEngine.respawn()
+                    glViewRef?.arRenderer?.setBlasterBuild(combatEngine.activeSlot.build)
+                    audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                    emitPopup("RESPAWNED", ArmaxColors.Cyan)
+                    combatUiTick += 1L
+                }
+            } else {
+                HudControlPill("HIT -35", false) {
+                    val state = combatEngine.applyIncomingDamage(35)
+                    damageVignetteAlpha = 0.9f
+                    if (state == LifeState.ELIMINATED) {
+                        audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                        emitPopup("ELIMINATED!", ArmaxColors.Crimson)
+                    }
+                    combatUiTick += 1L
+                }
+                HudControlPill("SWAP ${secondaryWeapon.code}", false) {
+                    if (combatEngine.switchWeapon()) {
+                        audioEngine.playSfx(SfxCue.WEAPON_SWITCH, sfxVolume)
+                        glViewRef?.arRenderer?.setBlasterBuild(combatEngine.activeSlot.build)
+                        combatUiTick += 1L
+                    }
+                }
+                val reloadLabel = if (combatEngine.reloadProgress > 0f) {
+                    "RLD ${(combatEngine.reloadProgress * 100).toInt()}%"
+                } else {
+                    "RELOAD"
+                }
+                HudControlPill(reloadLabel, activeSlot.isEmpty || combatEngine.reloadProgress > 0f) {
+                    if (combatEngine.startReload()) {
+                        audioEngine.playSfx(SfxCue.RELOAD, sfxVolume)
+                        combatUiTick += 1L
+                    }
+                }
+                HudControlPill(if (adsActive) "ADS ON" else "ADS", adsActive) { adsActive = !adsActive }
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(ArmaxColors.Crimson.copy(alpha = 0.9f))
+                        .border(2.dp, Color.White.copy(alpha = 0.78f), CircleShape)
+                        .clickable { fireShot() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("FIRE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text("${activeSlot.magAmmo}/${activeSlot.magCapacity}", color = Color.White.copy(alpha = 0.95f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Text("RES ${activeSlot.reserveAmmo}", color = Color.White.copy(alpha = 0.75f), fontSize = 7.sp)
+                    }
                 }
             }
         }

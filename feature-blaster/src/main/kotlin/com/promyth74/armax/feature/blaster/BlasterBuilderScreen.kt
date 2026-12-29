@@ -3,6 +3,7 @@ package com.promyth74.armax.feature.blaster
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -28,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +41,7 @@ import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.AttachmentSlot
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.WeaponCatalog
+import com.promyth74.armax.core.game.WeaponCategory
 import com.promyth74.armax.core.render.ArmaxBlaster3dSurfaceView
 import com.promyth74.armax.core.render.ModelTelemetry
 import com.promyth74.armax.core.theme.ArmaxColors
@@ -49,9 +55,16 @@ fun BlasterBuilderScreen(
     modifier: Modifier = Modifier,
 ) {
     val activeWeapon = WeaponCatalog.weaponById(build.frameId)
+    val activeSkin = WeaponCatalog.resolveSkin(build)
     val (stats, scope) = WeaponCatalog.computeEffectiveStats(build)
+    var selectedCategory by remember { mutableStateOf<WeaponCategory?>(null) }
     var telemetry by remember { mutableStateOf<ModelTelemetry?>(null) }
     var glViewRef by remember { mutableStateOf<ArmaxBlaster3dSurfaceView?>(null) }
+
+    val displayedWeapons = remember(selectedCategory) {
+        if (selectedCategory == null) WeaponCatalog.weapons
+        else WeaponCatalog.weaponsInCategory(selectedCategory!!)
+    }
 
     LaunchedEffect(build) {
         glViewRef?.setBuild(build)
@@ -66,48 +79,82 @@ fun BlasterBuilderScreen(
     Row(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        // Left: Blaster frame picker
-        LazyColumn(
+        // Left: Category Filter + All 30 Unique Weapons List
+        Column(
             modifier = Modifier
-                .weight(0.24f)
+                .weight(0.27f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            item {
-                Text("BLASTER FRAMES (CC0)", color = ArmaxColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilterChip("ALL (${WeaponCatalog.weapons.size})", selectedCategory == null) {
+                    selectedCategory = null
+                }
+                WeaponCategory.entries.forEach { cat ->
+                    val count = WeaponCatalog.weaponsInCategory(cat).size
+                    FilterChip("${cat.shortLabel} ($count)", selectedCategory == cat) {
+                        selectedCategory = cat
+                    }
+                }
             }
-            items(WeaponCatalog.weapons) { weapon ->
-                val selected = weapon.id == build.frameId
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (selected) ArmaxColors.Crimson else ArmaxColors.Carbon)
-                        .border(1.dp, if (selected) ArmaxColors.Crimson else ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
-                        .clickable { onUpdateBuild(build.copy(frameId = weapon.id)) }
-                        .padding(9.dp),
-                ) {
-                    Text(weapon.name, color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                    Text("${weapon.category.label} • ${weapon.glbAssetPath.substringAfterLast('/')}", color = ArmaxColors.TextPrimary.copy(alpha = 0.78f), fontSize = 9.sp)
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                items(displayedWeapons, key = { it.id }) { weapon ->
+                    val selected = weapon.id == activeWeapon.id
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (selected) ArmaxColors.Crimson else ArmaxColors.Carbon)
+                            .border(1.dp, if (selected) ArmaxColors.Crimson else ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val safeAttachments = build.attachments.filterKeys { it in weapon.compatibleSlots }
+                                onUpdateBuild(
+                                    BlasterBuild(
+                                        frameId = weapon.id,
+                                        attachments = safeAttachments,
+                                        skinId = weapon.defaultSkin.id,
+                                    ),
+                                )
+                            }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(weapon.name, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            Text(weapon.fireMode.label, color = ArmaxColors.Amber, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "${weapon.category.shortLabel} • DMG ${weapon.baseStats.damage}${if (weapon.baseStats.pelletCount > 1) "x${weapon.baseStats.pelletCount}" else ""} • ${weapon.baseStats.magCapacity} RD",
+                            color = ArmaxColors.TextPrimary.copy(alpha = 0.78f),
+                            fontSize = 8.sp,
+                        )
+                    }
                 }
             }
         }
 
-        // Center: Live Interactive 3D OpenGL ES 3.0 Turntable + Modular Attachment Strip
+        // Center: Live Interactive 3D OpenGL ES 3.0 Turntable + Skin Picker + Attachment Controls
         Column(
             modifier = Modifier
-                .weight(0.48f)
+                .weight(0.45f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            // Interactive GLES 3.0 preview box
             HolographicPanel(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.54f),
+                    .weight(0.50f),
                 accentColor = ArmaxColors.Cyan,
                 lowEndMode = qualityProfile == QualityProfile.LOW,
             ) {
@@ -126,73 +173,95 @@ fun BlasterBuilderScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Text(
-                        text = "GLES 3.0 • ${telemetry?.format ?: "GLB"} • DRAG TO ORBIT",
-                        color = ArmaxColors.Cyan,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(ArmaxColors.Obsidian.copy(alpha = 0.78f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                    Badge("GLES 3.0 • ${telemetry?.format ?: "3D"}", ArmaxColors.Cyan)
                     telemetry?.let { info ->
-                        Text(
-                            text = "${info.lodLabel} • ${info.triangleCount} TRIS • +${info.attachedCount} MODS",
-                            color = ArmaxColors.Amber,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(ArmaxColors.Obsidian.copy(alpha = 0.78f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                        Badge("${info.triangleCount} TRIS • ${info.lodLabel}", ArmaxColors.Amber)
                     }
                 }
-                telemetry?.warning?.let { warn ->
-                    Text(
-                        text = warn,
-                        color = ArmaxColors.Crimson,
-                        fontSize = 9.sp,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .background(ArmaxColors.Obsidian.copy(alpha = 0.85f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ActionPill("FIRE ANIM", ArmaxColors.Crimson) { glViewRef?.triggerFireAnim() }
+                    ActionPill("RELOAD ANIM", ArmaxColors.Amber) { glViewRef?.triggerReloadAnim() }
                 }
             }
 
-            // Attachment slot controls
+            // Live 3-Skin Swatch Bar for Active Weapon
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ArmaxColors.Carbon)
+                    .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("SKINS (${activeWeapon.availableSkins.size})", color = ArmaxColors.Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    activeWeapon.availableSkins.forEach { skin ->
+                        val isOn = skin.id == activeSkin.id
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (isOn) ArmaxColors.SurfaceElevated else Color.Transparent)
+                                .border(1.dp, if (isOn) Color(skin.accentArgb) else ArmaxColors.SurfaceBorder, RoundedCornerShape(3.dp))
+                                .clickable { onUpdateBuild(build.copy(skinId = skin.id)) }
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(skin.secondaryArgb))
+                                    .border(1.dp, Color(skin.accentArgb), CircleShape),
+                            )
+                            Text(
+                                text = "${skin.displayName.uppercase()} • ${skin.pattern.label}",
+                                color = if (isOn) ArmaxColors.TextPrimary else ArmaxColors.TextSecondary,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Compatible Attachment Slots
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.46f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .weight(0.42f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                items(AttachmentSlot.entries) { slot ->
+                items(AttachmentSlot.entries.filter { it in activeWeapon.compatibleSlots }) { slot ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(4.dp))
                             .background(ArmaxColors.Carbon)
                             .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(slot.label, color = ArmaxColors.Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(slot.label, color = ArmaxColors.Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             val equippedId = build.attachments[slot]
                             WeaponCatalog.attachmentsForSlot(slot).take(3).forEach { att ->
                                 val isOn = att.id == equippedId
                                 Text(
                                     text = att.name,
                                     color = if (isOn) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
-                                    fontSize = 9.sp,
+                                    fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(3.dp))
@@ -202,7 +271,7 @@ fun BlasterBuilderScreen(
                                             if (isOn) next.remove(slot) else next[slot] = att.id
                                             onUpdateBuild(build.copy(attachments = next))
                                         }
-                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
                                 )
                             }
                         }
@@ -211,7 +280,7 @@ fun BlasterBuilderScreen(
             }
         }
 
-        // Right: Live Computed Stats inside HolographicPanel
+        // Right: Full Data-Driven Stats & Weapon Profile
         HolographicPanel(
             modifier = Modifier
                 .weight(0.28f)
@@ -222,52 +291,90 @@ fun BlasterBuilderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                    .padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(activeWeapon.name, color = ArmaxColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Black)
-                Text("OPTIC: ${scope.label} (${scope.zoomFactor}x)", color = ArmaxColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                StatBar("DAMAGE", stats.damage.toFloat() / 100f, "${stats.damage}")
-                StatBar("FIRE RATE", stats.fireRateRpm.toFloat() / 1000f, "${stats.fireRateRpm} RPM")
-                StatBar("CELL MAG", stats.magCapacity.toFloat() / 50f, "${stats.magCapacity}")
-                StatBar("RANGE", stats.effectiveRangeMeters.toFloat() / 200f, "${stats.effectiveRangeMeters} m")
-                StatBar("CONTROL", (1.2f - stats.recoilKick).coerceIn(0f, 1f), "${"%.2f".format(stats.recoilKick)}")
+                Text("${activeWeapon.code} • ${activeWeapon.name}", color = ArmaxColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                Text("${activeWeapon.fireMode.label} • ${activeWeapon.ammoType.label} • ${scope.label} (${scope.zoomFactor}x)", color = ArmaxColors.Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("SKIN: ${activeSkin.displayName} (${activeSkin.theme.rarity.label})", color = Color(activeSkin.accentArgb), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                StatBar("DAMAGE", (stats.damage * stats.pelletCount).toFloat() / 140f, if (stats.pelletCount > 1) "${stats.damage}x${stats.pelletCount}" else "${stats.damage}")
+                StatBar("FIRE RATE", stats.fireRateRpm.toFloat() / 1100f, "${stats.fireRateRpm} RPM")
+                StatBar("ACCURACY", stats.accuracyRating, "${(stats.accuracyRating * 100).toInt()}%")
+                StatBar("MAG SIZE", stats.magCapacity.toFloat() / 55f, "${stats.magCapacity} RD")
+                StatBar("RANGE", stats.effectiveRangeMeters.toFloat() / 220f, "${stats.effectiveRangeMeters} m")
+                StatBar("CONTROL", (1.25f - stats.recoilKick).coerceIn(0f, 1f), "${"%.2f".format(stats.recoilKick)}")
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    text = "Reload ${"%.2f".format(stats.reloadSeconds)}s  •  ADS ${stats.adsSpeedMs}ms",
+                    text = "Reload ${"%.2f".format(stats.reloadSeconds)}s • ADS ${stats.adsSpeedMs}ms • Crit ${"%.1f".format(stats.headshotMultiplier)}x",
                     color = ArmaxColors.TextSecondary,
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(ArmaxColors.SurfaceElevated)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = "CC0 Kenney Blaster Kit + Quaternius OBJ mods • Meshy source-only pipeline",
-                        color = ArmaxColors.TextMuted,
-                        fontSize = 8.sp,
-                    )
+                if (stats.splashRadiusNorm > 0f) {
+                    Text("AoE Splash Radius: ${(stats.splashRadiusNorm * 100).toInt()}% viewport", color = ArmaxColors.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
+                Text(activeWeapon.description, color = ArmaxColors.TextMuted, fontSize = 8.sp)
             }
         }
     }
 }
 
 @Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = if (selected) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Black,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(if (selected) ArmaxColors.Amber else ArmaxColors.Carbon)
+            .border(1.dp, if (selected) ArmaxColors.Amber else ArmaxColors.SurfaceBorder, RoundedCornerShape(3.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun Badge(text: String, color: Color) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = 8.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(ArmaxColors.Obsidian.copy(alpha = 0.8f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ActionPill(text: String, color: Color, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = ArmaxColors.Obsidian,
+        fontSize = 8.sp,
+        fontWeight = FontWeight.Black,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(color)
+            .clickable { onClick() }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
 private fun StatBar(label: String, progress: Float, valueText: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            Text(valueText, color = ArmaxColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = ArmaxColors.TextSecondary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            Text(valueText, color = ArmaxColors.TextPrimary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
         }
         LinearProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
+                .height(4.dp)
                 .clip(RoundedCornerShape(2.dp)),
             color = ArmaxColors.Amber,
             trackColor = ArmaxColors.SurfaceElevated,

@@ -97,6 +97,15 @@ ARMAX/
 
 ---
 
+## Complete Weapon & Combat System (`0.6.0-weapon-combat-system`)
+
+- **30 Unique Data-Driven Weapons:** 6 Assault Rifles (`AR-01`..`AR-06`), 5 SMGs, 4 Pistols, 4 Shotguns, 4 Snipers, and 7 Special/Sci-Fi blasters (incl. RPG-inspired launcher, Energy, Plasma, Laser Cannon, Rail Blaster, Heavy Blaster, Arc Carbine) — **every weapon has its own unique CC0 3D model** (`23` Quaternius `.obj`/`.mtl` + `7` Kenney `.glb`).
+- **90 Procedural Weapon Skins (3 per Weapon, 10 Themes):** `Neon Cyber`, `Holographic`, `Arctic`, `Lava`, `Military`, `Golden`, `Shadow`, `Plasma`, `Retro`, and `Legendary` rendered live via GLSL ES 3.0 pattern shaders (`armax_lit.frag`).
+- **Full Combat Mechanics (`CombatSessionEngine`):** Primary/secondary switching, RPM fire-rate gating, 3-round burst queues, multi-pellet shotguns, AoE launcher splash, mag + reserve ammo, timed reload (canceled on switch), recoil accumulation/recovery, idle/fire/reload/switch animations, and virtual survival Death & Respawn integration.
+- **Offline Synthesized SFX (`ProceduralSoundPoolEngine`):** Distinct in-memory PCM sound effects for every weapon class, reload, switch, dry-fire, hit, headshot, and elimination — zero external copyrighted audio.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

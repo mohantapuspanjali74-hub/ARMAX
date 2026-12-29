@@ -314,6 +314,7 @@ private fun ArmaxAppShell(
             hapticsEnabled = settings.hapticsEnabled,
             onExit = { navigateBack() },
             blasterBuild = activeBuild,
+            sfxVolume = (settings.sfxVolume * settings.masterVolume).coerceIn(0f, 1f),
         )
         else -> {
             TacticalTopoBackground {

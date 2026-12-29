@@ -2,6 +2,20 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.6.0-weapon-combat-system] — 2026-12-29 (Prompt 6)
+
+### Added
+- **30-Weapon Data-Driven Arsenal (`:core-game/WeaponCatalog.kt`):** Reusable `WeaponSpec` blueprint across 6 categories (**6 AR, 5 SMG, 4 Pistol, 4 Shotgun, 4 Sniper, 7 Special**), every weapon backed by a **unique verified CC0 3D model** (23 Quaternius `.obj`/`.mtl` + 7 Kenney `.glb` in `app/src/main/assets/models/`), fictionalized branding, fire mode (`AUTO`/`SEMI`/`BURST`/`PUMP`/`BOLT`/`BEAM`/`LAUNCHER`), ammo type, SFX profile, animation profile, muzzle/hit FX profile, attachment compatibility rules, and `WeaponBalanceConfig`.
+- **90 Procedural Weapon Skins (3 per Weapon, 10 Themes):** `NEON_CYBER`, `HOLOGRAPHIC`, `ARCTIC`, `LAVA`, `MILITARY`, `GOLDEN`, `SHADOW`, `PLASMA`, `RETRO`, `LEGENDARY` rendered live on-GPU inside updated `shaders/weapon/armax_lit.{vert,frag}` (`CAMO`, `HEX_GRID`, `STRIPES`, `CIRCUIT`, `EMBER`, `IRIDESCENT` + emissive glow + animated sheen — zero bitmap APK bloat).
+- **Complete Combat Runtime (`:core-game/CombatSessionEngine.kt`):** Primary/secondary loadout switching (cancels reload safely), RPM fire-rate cooldown gating, 3-round burst queue, multi-pellet shotgun damage, launcher AoE splash radius, mag + reserve ammunition, reload timer/progress, recoil accumulation/recovery, weapon animation phases (`IDLE`/`FIRE`/`RELOAD`/`SWITCH`), and integrated virtual survival vitals (Damage, Death, Respawn/Recall).
+- **100% Offline Procedural Weapon SFX (`:core-audio/ArmaxAudio.kt`):** `ProceduralSoundPoolEngine` synthesizes distinct PCM audio cues in memory for all 11 weapon profiles, reload, weapon switch, dry-fire, hit marker, headshot ping, elimination chime, and heal (zero external/quarantined audio files).
+- **Upgraded Blaster Builder & Combat HUD:** Category filter chips (`ALL (30)` + 6 categories), live 3-skin swatch picker, `FIRE ANIM` / `RELOAD ANIM` preview buttons, compatibility-filtered attachments, live skin shader & animations in first-person GLES 3.0 view, weapon swap (`SWAP`), reload progress %, `HIT -35` / `RESPAWN` survival test controls.
+- **Unit Tests:** Added `WeaponCatalog30Test` (`:core-game`) and `All30ModelsParseTest` (`:core-render`).
+
+### Verified
+- All 8 module test tasks (14 test classes, **33 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`118,328,927` bytes; verified all 30 unique weapon models, 8 attachments, and updated `armax_lit.frag` inside APK).
+- Note: Physical on-device GPU/audio/visual verification on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.5.0-3d-asset-pipeline] — 2026-12-29 (Prompt 5)
 
 ### Added

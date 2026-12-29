@@ -78,6 +78,15 @@ class ArmaxCameraGlRenderer(
     @Volatile
     var swayPitchDeg: Float = 0f
 
+    @Volatile
+    var reloadProgress: Float = 0f // 0..1
+
+    @Volatile
+    var switchProgress: Float = 0f // 0..1 (1 = fully lowered)
+
+    private var elapsedSec: Float = 0f
+    private var lastFrameMs: Long = 0L
+
     fun setBlasterBuild(build: BlasterBuild) {
         weaponScenePass.requestBuild(build)
     }
@@ -112,6 +121,7 @@ class ArmaxCameraGlRenderer(
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
         weaponScenePass.initGl()
+        lastFrameMs = System.currentTimeMillis()
 
         val st = SurfaceTexture(textureId)
         st.setOnFrameAvailableListener { frameAvailable = true }
@@ -130,6 +140,11 @@ class ArmaxCameraGlRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        val now = System.currentTimeMillis()
+        val dt = ((now - lastFrameMs).coerceIn(0L, 64L)) / 1000f
+        lastFrameMs = now
+        elapsedSec += dt
+
         val st = surfaceTexture ?: return
         if (frameAvailable) {
             runCatching {
@@ -163,7 +178,7 @@ class ArmaxCameraGlRenderer(
         GLES30.glDisableVertexAttribArray(0)
         GLES30.glDisableVertexAttribArray(1)
 
-        // Pass 2: First-person 3D Kenney .glb blaster + Quaternius .obj attachments
+        // Pass 2: First-person 3D weapon with idle bob, fire kick, reload dip/roll & switch lower/raise
         if (show3dWeapon && adsBlend < 0.85f) {
             GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
             val hipX = 0.62f
@@ -172,17 +187,21 @@ class ArmaxCameraGlRenderer(
             val t = adsBlend.coerceIn(0f, 1f)
             val swayX = (-swayRollDeg * 0.003f).coerceIn(-0.08f, 0.08f)
             val swayY = (swayPitchDeg * 0.002f).coerceIn(-0.05f, 0.05f)
+            val idleBobY = if (weaponScenePass.qualityProfile.enableAnimations) kotlin.math.sin(elapsedSec * 2.2f) * 0.012f else 0f
+            val reloadArc = if (reloadProgress > 0f) kotlin.math.sin(reloadProgress * kotlin.math.PI.toFloat()) else 0f
+            val switchDrop = switchProgress.coerceIn(0f, 1f) * 0.55f
+
             val posX = hipX * (1f - t) + swayX
-            val posY = hipY * (1f - t) + (-0.28f) * t + swayY - recoilKick * 0.03f
+            val posY = hipY * (1f - t) + (-0.28f) * t + swayY + idleBobY - recoilKick * 0.03f - reloadArc * 0.24f - switchDrop
             val posZ = hipZ + recoilKick * 0.14f
 
             Matrix.setIdentityM(weaponRootMat, 0)
             Matrix.translateM(weaponRootMat, 0, posX, posY, posZ)
-            Matrix.rotateM(weaponRootMat, 0, 6f + recoilKick * 10f, 1f, 0f, 0f)
+            Matrix.rotateM(weaponRootMat, 0, 6f + recoilKick * 12f - switchProgress * 22f, 1f, 0f, 0f)
             Matrix.rotateM(weaponRootMat, 0, -14f * (1f - t), 0f, 1f, 0f)
-            Matrix.rotateM(weaponRootMat, 0, (-swayRollDeg * 0.25f).coerceIn(-8f, 8f), 0f, 0f, 1f)
+            Matrix.rotateM(weaponRootMat, 0, (-swayRollDeg * 0.25f).coerceIn(-8f, 8f) - reloadArc * 28f, 0f, 0f, 1f)
             Matrix.scaleM(weaponRootMat, 0, 0.62f, 0.62f, 0.62f)
-            weaponScenePass.draw(viewProjMat = weaponVpMat, rootModelMat = weaponRootMat, drawShadow = false)
+            weaponScenePass.draw(viewProjMat = weaponVpMat, rootModelMat = weaponRootMat, drawShadow = false, timeSec = elapsedSec)
         }
     }
 

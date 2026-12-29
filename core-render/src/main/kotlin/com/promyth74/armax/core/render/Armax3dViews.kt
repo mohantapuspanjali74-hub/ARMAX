@@ -10,7 +10,9 @@ import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.AttachmentSlot
 import com.promyth74.armax.core.game.BlasterBuild
+import com.promyth74.armax.core.game.WeaponAnimPhase
 import com.promyth74.armax.core.game.WeaponCatalog
+import com.promyth74.armax.core.game.WeaponSkin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -30,6 +32,7 @@ data class ModelTelemetry(
     val primitiveCount: Int,
     val lodLabel: String,
     val attachedCount: Int,
+    val skinName: String = "",
     val warning: String? = null,
 )
 
@@ -116,6 +119,12 @@ object ArmaxGlSupport {
         return shader
     }
 
+    fun argbToRgb(argb: Long): FloatArray = floatArrayOf(
+        ((argb shr 16) and 0xFFL) / 255f,
+        ((argb shr 8) and 0xFFL) / 255f,
+        (argb and 0xFFL) / 255f,
+    )
+
     const val FALLBACK_LIT_VERT = """#version 300 es
 precision mediump float;
 layout(location = 0) in vec3 aPosition;
@@ -124,9 +133,11 @@ layout(location = 2) in vec2 aTexCoord;
 uniform mat4 uMvpMatrix;
 uniform mat4 uModelMatrix;
 out vec3 vWorldNormal;
+out vec3 vLocalPos;
 out vec2 vTexCoord;
 void main() {
     vWorldNormal = normalize(mat3(uModelMatrix) * aNormal);
+    vLocalPos = aPosition;
     vTexCoord = aTexCoord;
     gl_Position = uMvpMatrix * vec4(aPosition, 1.0);
 }"""
@@ -137,15 +148,54 @@ uniform vec4 uBaseColor;
 uniform vec3 uLightDir;
 uniform vec3 uRimColor;
 uniform float uRimStrength;
+uniform vec3 uSkinPrimary;
+uniform vec3 uSkinSecondary;
+uniform vec3 uSkinAccent;
+uniform vec3 uSkinEmissive;
+uniform float uSkinBlend;
+uniform int uSkinPattern;
+uniform float uTime;
 in vec3 vWorldNormal;
+in vec3 vLocalPos;
 in vec2 vTexCoord;
 out vec4 fragColor;
 void main() {
     vec3 n = normalize(vWorldNormal);
+    vec2 p = vLocalPos.xz * 7.5 + vLocalPos.yy * 4.0;
+    vec3 skinColor = uSkinPrimary;
+    float glow = 0.0;
+    if (uSkinPattern == 1) {
+        float wave = sin(p.x * 1.4 + sin(p.y * 1.9)) * cos(p.y * 1.2 - p.x * 0.7);
+        skinColor = wave > 0.25 ? uSkinSecondary : (wave < -0.35 ? uSkinAccent : uSkinPrimary);
+    } else if (uSkinPattern == 2) {
+        vec2 g = abs(fract(p * 1.25) - 0.5);
+        float edge = max(g.x, g.y);
+        skinColor = edge > 0.42 ? uSkinAccent : mix(uSkinPrimary, uSkinSecondary, step(0.28, edge));
+        glow = edge > 0.43 ? 0.35 : 0.0;
+    } else if (uSkinPattern == 3) {
+        float s = fract((p.x + p.y) * 0.55);
+        skinColor = s < 0.22 ? uSkinAccent : (s < 0.52 ? uSkinSecondary : uSkinPrimary);
+    } else if (uSkinPattern == 4) {
+        vec2 c = abs(fract(p * 1.6) - 0.5);
+        float line = step(0.44, max(c.x, c.y));
+        float pulse = 0.65 + 0.35 * sin(uTime * 3.5 + p.x * 2.0);
+        skinColor = mix(uSkinPrimary, uSkinSecondary, line * 0.85);
+        glow = line * 0.55 * pulse;
+    } else if (uSkinPattern == 5) {
+        float vein = abs(sin(p.x * 1.8 + sin(p.y * 2.3 + uTime * 1.1)));
+        float hot = smoothstep(0.18, 0.02, vein);
+        skinColor = mix(uSkinPrimary, uSkinSecondary, hot);
+        glow = hot * 0.75;
+    } else if (uSkinPattern == 6) {
+        float hueShift = 0.5 + 0.5 * sin(p.x * 1.5 + p.y * 1.2 + uTime * 2.2);
+        skinColor = mix(uSkinPrimary, mix(uSkinSecondary, uSkinAccent, hueShift), 0.70);
+        glow = 0.28 * hueShift;
+    }
+    vec3 albedo = mix(uBaseColor.rgb, skinColor, clamp(uSkinBlend, 0.0, 1.0));
     float diff = max(dot(n, normalize(uLightDir)), 0.0);
-    vec3 lit = uBaseColor.rgb * (0.38 + 0.62 * diff);
+    vec3 lit = albedo * (0.36 + 0.64 * diff);
     float rim = pow(1.0 - max(n.z, 0.0), 3.0) * uRimStrength;
-    fragColor = vec4(lit + uRimColor * rim, uBaseColor.a);
+    fragColor = vec4(lit + uRimColor * rim + uSkinEmissive * glow, uBaseColor.a);
 }"""
 
     const val FALLBACK_LASER_VERT = """#version 300 es
@@ -255,8 +305,8 @@ private class GpuModel(val parsed: ParsedModel) {
 }
 
 /**
- * Reusable OpenGL ES 3.0 scene drawer for a modular Kenney .glb blaster + Quaternius .obj attachments,
- * contact shadow ellipse, and laser emitter beam. Safe on OPPO F11 (Mali-G72) & iQOO Z10x (Mali-G615).
+ * Reusable OpenGL ES 3.0 scene drawer for all 30 Kenney/Quaternius weapons, mounted attachments,
+ * procedural weapon skin patterns (zero bitmap bloat), contact shadows, and laser emitter beams.
  */
 class ArmaxBlasterScenePass(private val context: Context) {
     private var litProgram = 0
@@ -266,6 +316,13 @@ class ArmaxBlasterScenePass(private val context: Context) {
     private var uLightDirLoc = -1
     private var uRimColorLoc = -1
     private var uRimStrengthLoc = -1
+    private var uSkinPrimaryLoc = -1
+    private var uSkinSecondaryLoc = -1
+    private var uSkinAccentLoc = -1
+    private var uSkinEmissiveLoc = -1
+    private var uSkinBlendLoc = -1
+    private var uSkinPatternLoc = -1
+    private var uTimeLoc = -1
 
     private var laserProgram = 0
     private var uLaserMvpLoc = -1
@@ -273,6 +330,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
     private var uLaserAlphaLoc = -1
 
     private var weaponGpu: GpuModel? = null
+    private var activeSkin: WeaponSkin = WeaponCatalog.weapons.first().defaultSkin
     private var attachmentGpus: MutableList<Pair<AttachmentSlot, GpuModel>> = mutableListOf()
     private var laserColorRgb: FloatArray? = null
     private var loadedBuildKey: String? = null
@@ -307,6 +365,13 @@ class ArmaxBlasterScenePass(private val context: Context) {
             uLightDirLoc = GLES30.glGetUniformLocation(litProgram, "uLightDir")
             uRimColorLoc = GLES30.glGetUniformLocation(litProgram, "uRimColor")
             uRimStrengthLoc = GLES30.glGetUniformLocation(litProgram, "uRimStrength")
+            uSkinPrimaryLoc = GLES30.glGetUniformLocation(litProgram, "uSkinPrimary")
+            uSkinSecondaryLoc = GLES30.glGetUniformLocation(litProgram, "uSkinSecondary")
+            uSkinAccentLoc = GLES30.glGetUniformLocation(litProgram, "uSkinAccent")
+            uSkinEmissiveLoc = GLES30.glGetUniformLocation(litProgram, "uSkinEmissive")
+            uSkinBlendLoc = GLES30.glGetUniformLocation(litProgram, "uSkinBlend")
+            uSkinPatternLoc = GLES30.glGetUniformLocation(litProgram, "uSkinPattern")
+            uTimeLoc = GLES30.glGetUniformLocation(litProgram, "uTime")
         }
 
         val lVert = ArmaxGlSupport.loadShaderAsset(context, "shaders/fx/laser_beam.vert", ArmaxGlSupport.FALLBACK_LASER_VERT)
@@ -328,7 +393,9 @@ class ArmaxBlasterScenePass(private val context: Context) {
 
     private fun syncPendingBuild() {
         val build = pendingBuild ?: return
-        val key = build.frameId + "|" + build.attachments.entries.sortedBy { it.key.name }.joinToString(",") { "${it.key}:${it.value}" }
+        val resolvedSkin = WeaponCatalog.resolveSkin(build)
+        val key = "${build.frameId}|${resolvedSkin.id}|" + build.attachments.entries.sortedBy { it.key.name }.joinToString(",") { "${it.key}:${it.value}" }
+        activeSkin = resolvedSkin
         if (key == loadedBuildKey) {
             pendingBuild = null
             return
@@ -355,6 +422,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
                     primitiveCount = 0,
                     lodLabel = "FALLBACK",
                     attachedCount = 0,
+                    skinName = resolvedSkin.displayName,
                     warning = loadedFrame.exceptionOrNull()?.message ?: "Asset load error",
                 ),
             )
@@ -368,6 +436,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
         var attached = 0
 
         for ((slot, attId) in build.attachments) {
+            if (slot !in weaponDef.compatibleSlots) continue
             val att = WeaponCatalog.attachmentById(attId) ?: continue
             val objFile = att.modelAsset
             if (objFile != null) {
@@ -404,6 +473,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
                 primitiveCount = totalPrims,
                 lodLabel = lod.label,
                 attachedCount = attached,
+                skinName = resolvedSkin.displayName,
                 warning = warnings.firstOrNull(),
             ),
         )
@@ -414,6 +484,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
         rootModelMat: FloatArray,
         drawShadow: Boolean = false,
         shadowYOffset: Float = -0.62f,
+        timeSec: Float = 0f,
     ) {
         syncPendingBuild()
         val mainGpu = weaponGpu ?: return
@@ -429,11 +500,18 @@ class ArmaxBlasterScenePass(private val context: Context) {
         Matrix.translateM(tmpMat, 0, -mainGpu.center.x, -mainGpu.center.y, -mainGpu.center.z)
         Matrix.multiplyMM(modelMat, 0, rootModelMat, 0, tmpMat, 0)
 
-        val rimStrength = when (qualityProfile) {
+        val skin = activeSkin
+        val pRgb = ArmaxGlSupport.argbToRgb(skin.primaryArgb)
+        val sRgb = ArmaxGlSupport.argbToRgb(skin.secondaryArgb)
+        val aRgb = ArmaxGlSupport.argbToRgb(skin.accentArgb)
+        val eRgb = ArmaxGlSupport.argbToRgb(skin.emissiveArgb)
+        val rimScale = when (qualityProfile) {
             QualityProfile.LOW -> 0.0f
-            QualityProfile.BALANCED -> 0.35f
-            QualityProfile.HIGH -> 0.72f
+            QualityProfile.BALANCED -> 0.45f
+            QualityProfile.HIGH -> 0.90f
         }
+        val rimStrength = skin.rimStrength * rimScale
+        val patternId = if (qualityProfile == QualityProfile.LOW) 0 else skin.pattern.shaderId
 
         // Soft contact shadow ellipse under turntable weapon
         if (drawShadow && laserProgram != 0 && shadowVbo != 0) {
@@ -455,15 +533,23 @@ class ArmaxBlasterScenePass(private val context: Context) {
 
         GLES30.glUseProgram(litProgram)
         GLES30.glUniform3f(uLightDirLoc, 0.45f, 0.75f, 0.55f)
-        GLES30.glUniform3f(uRimColorLoc, 0.17f, 0.90f, 0.84f)
+        GLES30.glUniform3f(uRimColorLoc, aRgb[0], aRgb[1], aRgb[2])
         GLES30.glUniform1f(uRimStrengthLoc, rimStrength)
+        GLES30.glUniform3f(uSkinPrimaryLoc, pRgb[0], pRgb[1], pRgb[2])
+        GLES30.glUniform3f(uSkinSecondaryLoc, sRgb[0], sRgb[1], sRgb[2])
+        GLES30.glUniform3f(uSkinAccentLoc, aRgb[0], aRgb[1], aRgb[2])
+        GLES30.glUniform3f(uSkinEmissiveLoc, eRgb[0], eRgb[1], eRgb[2])
+        GLES30.glUniform1f(uSkinBlendLoc, 0.72f)
+        GLES30.glUniform1i(uSkinPatternLoc, patternId)
+        GLES30.glUniform1f(uTimeLoc, timeSec)
 
         renderGpuModel(mainGpu, viewProjMat, modelMat)
 
-        // Mount Quaternius CC0 .obj attachments in normalized blaster frame space
+        // Mount Quaternius CC0 .obj attachments in normalized weapon space (subtle darker blend)
+        GLES30.glUniform1f(uSkinBlendLoc, 0.35f)
         for ((slot, attGpu) in attachmentGpus) {
             val (ox, oy, oz, attScale) = when (slot) {
-                AttachmentSlot.OPTIC -> floatArrayOf(0f, 0.30f, -0.05f, 0.32f)
+                AttachmentSlot.OPTIC -> floatArrayOf(0f, 0.28f, -0.05f, 0.32f)
                 AttachmentSlot.EMITTER -> floatArrayOf(0f, 0.04f, -0.92f, 0.30f)
                 AttachmentSlot.GRIP -> floatArrayOf(0f, -0.22f, -0.28f, 0.28f)
                 AttachmentSlot.LASER -> floatArrayOf(0.16f, -0.04f, -0.52f, 0.22f)
@@ -567,12 +653,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
             -0.015f, 0f, -2.8f,
              0.015f, 0f, -2.8f,
         )
-        val uvs = floatArrayOf(
-            0f, 0f,
-            1f, 0f,
-            0f, 1f,
-            1f, 1f,
-        )
+        val uvs = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
         val bufs = IntArray(2)
         GLES30.glGenBuffers(2, bufs, 0)
         laserPosVbo = bufs[0]
@@ -612,6 +693,7 @@ class ArmaxBlasterScenePass(private val context: Context) {
 
 /**
  * Interactive OpenGL ES 3.0 turntable preview renderer for Build Your Blaster.
+ * Supports drag-to-orbit, live procedural skins, idle bob, test-fire kick, and test-reload roll.
  */
 class ArmaxBlaster3dRenderer(
     context: Context,
@@ -633,7 +715,22 @@ class ArmaxBlaster3dRenderer(
     @Volatile
     var autoSpin: Boolean = true
 
+    @Volatile
+    private var fireImpulse: Float = 0f
+
+    @Volatile
+    private var reloadTimerSec: Float = 0f
+
+    private var elapsedSec = 0f
     private var lastFrameMs = 0L
+
+    fun triggerFireAnim() {
+        fireImpulse = 1.0f
+    }
+
+    fun triggerReloadAnim() {
+        reloadTimerSec = 0.85f
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.06f, 0.07f, 0.09f, 1.0f)
@@ -654,13 +751,23 @@ class ArmaxBlaster3dRenderer(
         val now = System.currentTimeMillis()
         val dt = ((now - lastFrameMs).coerceIn(0L, 64L)) / 1000f
         lastFrameMs = now
+        elapsedSec += dt
+
         if (autoSpin && scenePass.qualityProfile.enableAnimations) {
             orbitYawDeg = (orbitYawDeg + dt * 24f) % 360f
         }
+        if (fireImpulse > 0f) fireImpulse = (fireImpulse - dt * 6.0f).coerceAtLeast(0f)
+        if (reloadTimerSec > 0f) reloadTimerSec = (reloadTimerSec - dt).coerceAtLeast(0f)
+
+        val idleBob = if (scenePass.qualityProfile.enableAnimations) sin(elapsedSec * 2.1f) * 0.03f else 0f
+        val reloadT = if (reloadTimerSec > 0f) sin((reloadTimerSec / 0.85f) * PI.toFloat()) else 0f
+
         Matrix.setIdentityM(rootMat, 0)
-        Matrix.rotateM(rootMat, 0, orbitPitchDeg.coerceIn(-45f, 55f), 1f, 0f, 0f)
+        Matrix.translateM(rootMat, 0, 0f, idleBob - reloadT * 0.18f, fireImpulse * 0.20f)
+        Matrix.rotateM(rootMat, 0, orbitPitchDeg.coerceIn(-45f, 55f) + fireImpulse * 12f, 1f, 0f, 0f)
         Matrix.rotateM(rootMat, 0, orbitYawDeg, 0f, 1f, 0f)
-        scenePass.draw(viewProjMat = vpMat, rootModelMat = rootMat, drawShadow = true, shadowYOffset = -0.62f)
+        Matrix.rotateM(rootMat, 0, -reloadT * 28f, 0f, 0f, 1f)
+        scenePass.draw(viewProjMat = vpMat, rootModelMat = rootMat, drawShadow = true, shadowYOffset = -0.62f, timeSec = elapsedSec)
     }
 
     fun release() {
@@ -669,7 +776,7 @@ class ArmaxBlaster3dRenderer(
 }
 
 /**
- * Compose-embeddable GLES 3.0 Blaster Preview View with drag-to-orbit.
+ * Compose-embeddable GLES 3.0 Blaster Preview View with drag-to-orbit, live skins & animation preview.
  */
 class ArmaxBlaster3dSurfaceView(
     context: Context,
@@ -693,6 +800,14 @@ class ArmaxBlaster3dSurfaceView(
     fun setQualityProfile(profile: QualityProfile) {
         previewRenderer.scenePass.qualityProfile = profile
         previewRenderer.autoSpin = profile.enableAnimations
+    }
+
+    fun triggerFireAnim() {
+        previewRenderer.triggerFireAnim()
+    }
+
+    fun triggerReloadAnim() {
+        previewRenderer.triggerReloadAnim()
     }
 
     @SuppressLint("ClickableViewAccessibility")
