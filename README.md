@@ -1,0 +1,78 @@
+# ARMAX
+
+**Offline-first Android markerless AR FPS & LAN multiplayer game by `PRO.MYTH.74`.**
+
+[![Platform](https://img.shields.io/badge/Platform-Android%2011%E2%80%9315%20(API%2030%E2%80%9335)-3DDC84?logo=android)](docs/TECHNICAL_ARCHITECTURE.md)
+[![Orientation](https://img.shields.io/badge/Orientation-Landscape-FF3B47)](docs/TECHNICAL_ARCHITECTURE.md)
+[![Offline](https://img.shields.io/badge/Internet-Not%20Required-2CE6D6)](docs/TECHNICAL_ARCHITECTURE.md)
+[![ARCore](https://img.shields.io/badge/ARCore-Optional-F5B942)](docs/TECHNICAL_ARCHITECTURE.md)
+
+---
+
+## Overview
+
+**ARMAX** (`com.promyth74.armax`) turns your Android phone into a tactical AR laser-tag & combat blaster with:
+
+- **100% Offline Gameplay** — zero cloud servers, zero mandatory internet, zero ads.
+- **Markerless AR FPS** — CameraX zero-copy background + MediaPipe Pose hit detection (Phase 2) + 3DoF IMU tracking (with accelerometer+magnetometer fallback for devices without a hardware gyroscope).
+- **ARCore Strictly Optional** — runs on **OPPO F11** (Android 11, non-ARCore) and scales up on **iQOO Z10x** (Android 15, ARCore + Depth API optional).
+- **Offline LAN Multiplayer** — Wi-Fi Direct / Portable Hotspot / local router using pure Kotlin TCP (`50741`) + UDP (`50742`) + subnet discovery (`50743`) + offline ZXing QR pairing.
+- **Build Your Blaster** — modular Frame, Optic, Emitter/Barrel, Grip, Laser, and Cell slots powered by verified CC0 Kenney & Quaternius low-poly packs.
+- **Battle Royale & Laser-Tag Modes** — Solo Ops, FFA, TDM, Battle Royale (5-phase shrinking Safe Zone, DBNO/Revive/Recall), Beacon Carrier (VIP), and Outbreak Tag.
+
+---
+
+## Documentation Hub
+
+| Document | Purpose |
+|---|---|
+| [`docs/GAME_REFERENCE_ANALYSIS.md`](docs/GAME_REFERENCE_ANALYSIS.md) | Deep research into Light Wars AR, BGMI, Free Fire, Laser Tag & UI synthesis |
+| [`docs/TECHNICAL_ARCHITECTURE.md`](docs/TECHNICAL_ARCHITECTURE.md) | Hardware profiles, GitHub repo evaluations, OpenGL ES 3.0 rendering decision & module architecture |
+| [`docs/DEVELOPMENT_ROADMAP.md`](docs/DEVELOPMENT_ROADMAP.md) | Phased milestone plan (Phase 0 → Phase 5) |
+| [`docs/FEATURE_TRACKER.md`](docs/FEATURE_TRACKER.md) | Live status of every feature (`PLANNED` → `SCAFFOLDED` → `UNIT_TESTED` → `VERIFIED`) |
+| [`docs/SUPPLIED_ASSET_INVENTORY.md`](docs/SUPPLIED_ASSET_INVENTORY.md) | Exact catalogue of all 17 supplied Google Drive files |
+| [`docs/ASSET_LICENSES.md`](docs/ASSET_LICENSES.md) | CC0 verified, quarantined & non-shippable asset ledger |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`ROADMAP.md`](ROADMAP.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) | Root repository quick-links |
+
+---
+
+## Module Structure
+
+```
+ARMAX/
+├── app/                   # Landscape MainActivity, navigation host, optional ARCore manifest
+├── core-common/           # Shared identity constants, GameMode, DeviceProfile, QualityProfile
+├── core-theme/            # Tactical Dark + Crimson + Amber theme & procedural topo Canvas
+├── core-game/             # Pure Kotlin weapons, Build Your Blaster math, survival/DBNO, Safe Zone
+├── core-data/             # Offline DataStore/Room repository contracts
+├── core-camera/           # CameraX zero-copy SurfaceTexture contract
+├── core-vision/           # Offline MediaPipe Pose hit-zone contract
+├── core-tracking/         # 3DoF IMU (+ Accel/Mag fallback) & optional ARCore seam
+├── core-render/           # Primary OpenGL ES 3.0 renderer & GLSL shaders
+├── core-audio/            # SoundPool SFX & VibrationEffect haptics contracts
+├── core-network/          # Offline LAN protocol, UDP packet codec, ZXing QR pairing codec
+├── feature-lobby/         # Landscape tactical main lobby screen
+├── feature-blaster/       # Build Your Blaster modular workshop screen
+├── feature-hud/           # In-match tactical HUD overlay scaffold
+├── feature-settings/      # 6-tab Settings screen scaffold
+├── assets/                # Verified CC0 Kenney GLBs/icons & Quaternius OBJ/MTL packs
+├── shaders/               # Standalone GLSL ES 3.0 shaders
+├── docs/                  # Deep research, architecture, roadmap, tracker, asset inventory
+└── scripts/               # Repo & asset helper scripts
+```
+
+---
+
+## Build & Test (Developer Setup)
+
+Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):
+
+```bash
+# Run all pure-Kotlin JVM unit tests
+./gradlew test
+
+# Build debug APK
+./gradlew :app:assembleDebug
+```
+
+*Created and maintained by **PRO.MYTH.74**.*
