@@ -2,6 +2,27 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.11.0-inventory-survival] — 2026-12-29 (Prompt 11)
+
+### Added
+- **Survival & Inventory Spec (`docs/INVENTORY_AND_SURVIVAL.md`):** Documented layered Shield → Armor → HP → Boost damage, all 6 timed medical items, rarity tiers, backpacks, crates/death crates, DBNO/revive/recall stations & beacons, mode rules, and host-authoritative anti-duplication validation.
+- **Layered Vitals & 6 Medical Items (`:core-game/SurvivalAndZone.kt`, `InventoryAndSurvivalSystem.kt`):**
+  - Added energy **Shield** layer (`maxShield = 50`) ahead of Armor (`50%` absorption) → Health → Boost passive regen (`+2 HP / 2s`).
+  - Expanded `HealItem` to **6 timed items**: `Medical Kit` (`+100 HP`, `6.0s`), `First-Aid Kit` (`+75 HP` cap `75`, `4.5s`), `Bandages` (`+15 HP` cap `75`, `3.0s`), `Energy Drink` (`+40 Boost`, `3.5s`), `Shield Cell` (`+35 Shield`, `2.5s`), and `Armor Repair Kit` (`+50 Armor`, `3.5s`). Items are consumed **only on channel completion**, never on damage/cancel interruption.
+  - Added `PlayerInventoryController`, `BackpackTier` (`LV1` 50 / `LV2` 75 / `LV3` 105), `ItemRarity`, `EquipmentSlots`, `WorldLootCrate` (`LOOT_CRATE`, `DEATH_CRATE`, `DROP_CRATE`), `ReviveSession`, `RecallStation`, and `ModeSurvivalRules`.
+- **Match Engine Integration (`:core-game/GameModeMatchEngine.kt`):** Wired real backpack inventory, world/death crate spawns on kills, timed medical channeling & interruption, passive boost regen, DBNO bleed-out, revive sessions w/ **2.0s post-revive/respawn grace window**, Recall Stations & Recall Beacons, full restart reset, and guaranteed rival spawn (`maxAllies = count - 1`) in Battle Royale Duo/Squad.
+- **Host-Authoritative LAN Validation (`:core-network/LanProtocol.kt`, `HostAuthoritativeEngine.kt`):** Added `HEAL_FIRST_AID`, `HEAL_ENERGY`, `HEAL_SHIELD_CELL`, `HEAL_ARMOR_REPAIR`, `REVIVE_TEAMMATE`, `TRIGGER_RECALL_STATION`, `LOOT_DEATH_CRATE` plus defaulted survival fields on `LanPlayerSummary`. Enforced `claimedLootIds` duplicate-pickup protection, `claimMatchRewardsOnce()` duplicate-reward protection, layered Shield→Armor→HP hits, Death Crate drops, and strict team/state validation.
+- **SQLite Survival Persistence (`:core-data/ArmaxLocalDatabase.kt`):** Added `survival_stats` table (`CREATE TABLE IF NOT EXISTS` in `onCreate`/`onOpen`/`onUpgrade` for safe v1 compatibility) persisting `meds_used`, `revives_completed`, `recalls_used`, and `crates_looted`.
+- **Interactive Survival Pack UI (`:feature-hud/InventoryDrawerOverlay.kt`, `UniversalArCombatScreen.kt`, `MainActivity.kt`):** Added `BAG` button, floating live medical channel bar w/ `CANCEL`, Shield/Boost HUD readout, and full working drawer (equipment, weapon swap, 6 quick-med items, item `USE`/`DROP`/`DISC`, nearby loot & death crates, revive & recall station/beacon actions).
+- **Unit Tests:** Added `InventoryAndSurvivalSystemTest` (`:core-game`, 7 tests) and `LanHostValidationTest` (`:core-network`, 4 tests); updated `AllGameModesTest` BR Duo assertion for DBNO → finishing hit → `SPECTATING`.
+
+### Fixed
+- **BR Squad Low-Bot Auto-Win & Post-Revive Re-Knock:** Caught by `InventoryAndSurvivalSystemTest` — BR Squad with `botCount = 3` previously spawned zero rivals and ended on frame 1; revives at 25 HP could be re-knocked on the exact same tick. Capped `maxAllies` to `count - 1`, guarded `applyDamageToPlayer` after `FINISHED`, and added `reviveGraceSec = 2.0f`.
+
+### Verified
+- All module test suites (**21 test classes, 62 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`120,016,104` bytes).
+- Note: Physical device QA on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.10.0-all-game-modes] — 2026-12-29 (Prompt 10)
 
 ### Added

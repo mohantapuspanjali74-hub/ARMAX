@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -134,6 +136,7 @@ fun UniversalArCombatScreen(
     matchRules: com.promyth74.armax.core.game.CustomMatchRules = com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(gameMode),
     playerCallsign: String = "MYTH_OP",
     onMatchCompleted: ((outcome: String, score: Int, kills: Int, deaths: Int, durationSec: Int, xp: Int) -> Unit)? = null,
+    onSurvivalStatsRecorded: ((medsUsed: Int, revives: Int, recalls: Int, cratesLooted: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -165,6 +168,8 @@ fun UniversalArCombatScreen(
         ).apply { startFromLobby(skipCountdown = false) }
     }
     var showScoreboard by remember { mutableStateOf(false) }
+    var showInventory by remember { mutableStateOf(false) }
+    var inventoryFeedback by remember { mutableStateOf<String?>(null) }
     var completionReported by remember(matchNonce) { mutableStateOf(false) }
     val particleEngine = remember { ParticleSystemEngine(qualityProfile.maxParticles) }
     var particleFrameTick by remember { mutableLongStateOf(0L) }
@@ -509,6 +514,12 @@ fun UniversalArCombatScreen(
                     modeEngine.playerDeaths,
                     modeEngine.elapsedSec.toInt(),
                     rw?.xpEarned ?: 25,
+                )
+                onSurvivalStatsRecorded?.invoke(
+                    modeEngine.totalMedsUsed,
+                    modeEngine.revivesCompleted,
+                    modeEngine.recallsUsed,
+                    modeEngine.totalCratesLooted,
                 )
             }
             lanInputDiv = (lanInputDiv + 1) % 4
@@ -915,12 +926,13 @@ fun UniversalArCombatScreen(
                 onHeal = { item ->
                     if (modeEngine.useHealItem(item)) {
                         audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
-                        emitPopup("HEALED +${item.healthRestore}", ArmaxColors.Cyan)
+                        emitPopup("USING ${item.label.uppercase()} (${item.channelSeconds}s)", ArmaxColors.Cyan)
                         combatUiTick += 1L
                     }
                 },
                 onPlayAgain = {
                     showScoreboard = false
+                    showInventory = false
                     matchNonce += 1
                 },
                 onExit = onExit,
@@ -993,7 +1005,54 @@ fun UniversalArCombatScreen(
                     HudControlPill("EV-", false) { cameraController.setExposureDelta(-1) }
                     HudControlPill("EV+", false) { cameraController.setExposureDelta(+1) }
                 }
+                HudControlPill(
+                    text = "BAG ${modeEngine.inventory.usedWeight}/${modeEngine.inventory.maxCapacity}",
+                    active = showInventory,
+                ) {
+                    showInventory = !showInventory
+                    inventoryFeedback = null
+                    combatUiTick += 1L
+                }
                 HudControlPill("EXIT", false, onExit)
+            }
+        }
+
+        // 4.5) Active Medical Channel Bar (visible during gameplay when drawer closed)
+        modeEngine.inventory.activeChannel?.takeIf { !showInventory }?.let { ch ->
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 54.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ArmaxColors.Carbon.copy(alpha = 0.92f))
+                    .border(1.dp, ArmaxColors.Cyan, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "${ch.healItem.label.uppercase()} ${(ch.progress * 100).toInt()}%",
+                    color = ArmaxColors.Cyan,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { ch.progress },
+                    modifier = Modifier.width(120.dp).height(5.dp).clip(RoundedCornerShape(2.dp)),
+                    color = ArmaxColors.Cyan,
+                    trackColor = ArmaxColors.SurfaceElevated,
+                )
+                Text(
+                    text = "CANCEL",
+                    color = ArmaxColors.Crimson,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.clickable {
+                        modeEngine.cancelMedical()
+                        emitPopup("HEAL CANCELLED", ArmaxColors.Amber)
+                        combatUiTick += 1L
+                    },
+                )
             }
         }
 
@@ -1002,7 +1061,7 @@ fun UniversalArCombatScreen(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(18.dp),
-            accentColor = if (playerVitals.lifeState == LifeState.ELIMINATED) ArmaxColors.Crimson else Color(activeSkin.accentArgb),
+            accentColor = if (modeEngine.playerLifeState == LifeState.ELIMINATED || playerVitals.lifeState == LifeState.ELIMINATED) ArmaxColors.Crimson else Color(activeSkin.accentArgb),
             lowEndMode = qualityProfile == QualityProfile.LOW,
         ) {
             Column(
@@ -1010,8 +1069,12 @@ fun UniversalArCombatScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "HP ${playerVitals.health}  •  ARMOR ${playerVitals.armor}  •  ELIM ${matchAuthority.totalEliminations}  •  ${playerVitals.lifeState.name}",
-                    color = if (playerVitals.lifeState == LifeState.ELIMINATED) ArmaxColors.Crimson else ArmaxColors.Cyan,
+                    text = "HP ${modeEngine.playerHp}  •  SHD ${modeEngine.playerShield}  •  ARM ${modeEngine.playerArmor}  •  BST ${modeEngine.playerBoost}",
+                    color = when {
+                        modeEngine.playerLifeState == LifeState.ELIMINATED -> ArmaxColors.Crimson
+                        modeEngine.playerDowned -> ArmaxColors.Amber
+                        else -> ArmaxColors.Cyan
+                    },
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
                 )
@@ -1054,10 +1117,13 @@ fun UniversalArCombatScreen(
                 }
                 HudControlPill("HIT -35", false) {
                     val state = combatEngine.applyIncomingDamage(35)
+                    modeEngine.applyDamageToPlayer(35)
                     damageVignetteAlpha = 0.9f
-                    if (state == LifeState.ELIMINATED) {
+                    if (state == LifeState.ELIMINATED || modeEngine.playerLifeState == LifeState.ELIMINATED) {
                         audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
                         emitPopup("ELIMINATED!", ArmaxColors.Crimson)
+                    } else if (modeEngine.playerDowned) {
+                        emitPopup("KNOCKED (DBNO)!", ArmaxColors.Amber)
                     }
                     combatUiTick += 1L
                 }
@@ -1139,6 +1205,24 @@ fun UniversalArCombatScreen(
                     }
                 }
             }
+        }
+
+        // 7) Interactive Survival Pack / Inventory / Crates / Revive & Recall Drawer
+        if (showInventory) {
+            InventoryDrawerOverlay(
+                engine = modeEngine,
+                statusMessage = inventoryFeedback,
+                onActionFeedback = { msg, color ->
+                    inventoryFeedback = msg
+                    emitPopup(msg, color)
+                },
+                onMutated = { combatUiTick += 1L },
+                onClose = {
+                    showInventory = false
+                    combatUiTick += 1L
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

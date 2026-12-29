@@ -15,10 +15,15 @@ enum class HealItem(
     val healthRestore: Int,
     val maxHealthCap: Int,
     val boostRestore: Int,
+    val shieldRestore: Int = 0,
+    val armorRestore: Int = 0,
 ) {
     BANDAGE("Bandage", 3.0f, 15, 75, 0),
-    MEDKIT("Medkit", 6.0f, 75, 100, 0),
-    ENERGY_DRINK("Energy Cell", 3.5f, 0, 100, 40),
+    MEDKIT("Medical Kit", 6.0f, 100, 100, 0),
+    FIRST_AID("First-Aid Kit", 4.5f, 75, 75, 0),
+    ENERGY_DRINK("Energy Drink", 3.5f, 0, 100, 40),
+    SHIELD_CELL("Shield Cell", 2.5f, 0, 100, 0, shieldRestore = 35),
+    ARMOR_REPAIR_KIT("Armor Repair Kit", 3.5f, 0, 100, 0, armorRestore = 50),
 }
 
 data class PlayerVitalState(
@@ -32,6 +37,8 @@ data class PlayerVitalState(
     val reviveProgressSec: Float = 0f,
     val recallAvailable: Boolean = true,
     val knockCount: Int = 0,
+    val shield: Int = 0,
+    val maxShield: Int = 50,
 )
 
 class SurvivalStateMachine(
@@ -50,9 +57,14 @@ class SurvivalStateMachine(
             }
         }
 
-        // Armor absorbs 50% of incoming damage until depleted.
-        val absorbed = min(state.armor, rawDamage / 2)
-        val hpDamage = rawDamage - absorbed
+        // Layer 1: Energy Shield absorbs first
+        val shieldAbsorb = min(state.shield, rawDamage)
+        val afterShield = rawDamage - shieldAbsorb
+        val newShield = state.shield - shieldAbsorb
+
+        // Layer 2: Armor absorbs 50% of remaining damage until depleted.
+        val absorbed = min(state.armor, afterShield / 2)
+        val hpDamage = afterShield - absorbed
         val newArmor = state.armor - absorbed
         val newHealth = max(0, state.health - hpDamage)
 
@@ -63,16 +75,17 @@ class SurvivalStateMachine(
                 state.copy(
                     health = 0,
                     armor = newArmor,
+                    shield = newShield,
                     lifeState = LifeState.DBNO,
                     bleedOutRemainingSec = scaledBleedOut,
                     reviveProgressSec = 0f,
                     knockCount = knocks,
                 )
             } else {
-                state.copy(health = 0, armor = newArmor, lifeState = LifeState.ELIMINATED)
+                state.copy(health = 0, armor = newArmor, shield = newShield, lifeState = LifeState.ELIMINATED)
             }
         } else {
-            state.copy(health = newHealth, armor = newArmor)
+            state.copy(health = newHealth, armor = newArmor, shield = newShield)
         }
     }
 

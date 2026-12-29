@@ -45,6 +45,10 @@ class HostAuthoritativeEngine(
     private var zone = LanZoneState()
     private val players = linkedMapOf<Int, PlayerInternal>()
     private val loot = mutableListOf<LanLootItem>()
+    private val claimedLootIds = mutableSetOf<Int>()
+    private var nextLootId: Int = 100
+    private var recallStationCharges: Int = 2
+    private var rewardsIssued: Boolean = false
 
     init {
         val hostSummary = LanPlayerSummary(
@@ -56,6 +60,7 @@ class HostAuthoritativeEngine(
             connected = true,
             weaponId = WeaponCatalog.weaponById(hostWeaponId).id,
             ammoInMag = WeaponCatalog.weaponById(hostWeaponId).baseStats.magCapacity,
+            shield = 25,
         )
         players[1] = PlayerInternal(hostSummary, reconnectToken = "host-$roomCode", lastHeartbeatMs = System.currentTimeMillis())
         seedLoot()
@@ -63,12 +68,18 @@ class HostAuthoritativeEngine(
 
     private fun seedLoot() {
         loot.clear()
+        claimedLootIds.clear()
+        nextLootId = 100
         loot.addAll(
             listOf(
-                LanLootItem(1, "MEDKIT", "Medkit (+75 HP)", 75),
-                LanLootItem(2, "BANDAGE", "Bandage (+35 HP)", 35),
+                LanLootItem(1, "MEDKIT", "Medical Kit (+100 HP)", 100),
+                LanLootItem(2, "BANDAGE", "Bandage (+15 HP)", 15),
                 LanLootItem(3, "ARMOR", "Armor Plate (+50)", 50),
                 LanLootItem(4, "AMMO", "Ammo Crate (Full Mag)", 1),
+                LanLootItem(5, "FIRST_AID", "First-Aid Kit (+75 HP)", 75),
+                LanLootItem(6, "SHIELD", "Shield Cell (+35 SHD)", 35),
+                LanLootItem(7, "ENERGY", "Energy Drink (+40 BST)", 40),
+                LanLootItem(8, "ARMOR_KIT", "Armor Repair Kit (+50)", 50),
             ),
         )
     }
@@ -118,6 +129,7 @@ class HostAuthoritativeEngine(
             connected = true,
             weaponId = weapon.id,
             ammoInMag = weapon.baseStats.magCapacity,
+            shield = 25,
         )
         players[pid] = PlayerInternal(summary, recToken, lastHeartbeatMs = nowMs)
         return LanTcpMessage.JoinAccepted(pid, recToken, udpPort, snapshotLocked())
@@ -172,13 +184,17 @@ class HostAuthoritativeEngine(
         winnerLabel = null
         lastZoneDamageMs = nowMs
         zone = LanZoneState(phaseIndex = 0, radiusNorm = 1.0f, damagePerTick = 0, shrinking = config.safeZoneEnabled || config.mode == GameMode.BATTLE_ROYALE)
+        recallStationCharges = 2
+        rewardsIssued = false
         seedLoot()
         players.values.forEach { p ->
             val w = WeaponCatalog.weaponById(p.summary.weaponId)
             p.summary = p.summary.copy(
-                health = 100, armor = 50, alive = true, downed = false,
+                health = 100, armor = 50, shield = 25, boost = 0, alive = true, downed = false,
                 kills = 0, deaths = 0, score = 0,
-                ammoInMag = w.baseStats.magCapacity, medkits = 2, bandages = 3,
+                ammoInMag = w.baseStats.magCapacity,
+                medkits = 2, bandages = 3, firstAidKits = 1, energyDrinks = 1, shieldCells = 2, armorKits = 1,
+                recallAvailable = true,
             )
             p.respawnAtMs = 0L
         }
@@ -261,33 +277,55 @@ class HostAuthoritativeEngine(
         val isCrit = report.hitZone == CombatHitZone.HEAD
         val finalDmg = (baseDmg * mult).roundToInt().coerceAtLeast(1)
 
+        val curShield = target.summary.shield
+        val shieldAbsorb = finalDmg.coerceAtMost(curShield)
+        val afterShield = finalDmg - shieldAbsorb
         val curArmor = target.summary.armor
-        val armorAbsorb = (finalDmg * 0.45f).roundToInt().coerceAtMost(curArmor)
-        val hpLoss = finalDmg - armorAbsorb
+        val armorAbsorb = (afterShield * 0.50f).roundToInt().coerceAtMost(curArmor)
+        val hpLoss = afterShield - armorAbsorb
+        val nextShield = (curShield - shieldAbsorb).coerceAtLeast(0)
         val nextArmor = (curArmor - armorAbsorb).coerceAtLeast(0)
         val nextHp = (target.summary.health - hpLoss).coerceAtLeast(0)
-        val killed = nextHp <= 0
+        val depleted = nextHp <= 0
+        val enterDbno = depleted && config.mode == GameMode.BATTLE_ROYALE && !target.summary.downed &&
+            players.values.any { it.summary.playerId != target.summary.playerId && it.summary.team == target.summary.team && it.summary.alive && !it.summary.downed }
+        val killed = depleted && !enterDbno
 
         target.summary = target.summary.copy(
+            shield = nextShield,
             armor = nextArmor,
-            health = nextHp,
-            alive = !killed,
-            downed = killed && config.mode == GameMode.BATTLE_ROYALE && !target.summary.downed,
+            health = if (enterDbno) 0 else nextHp,
+            alive = if (enterDbno) true else !killed,
+            downed = enterDbno,
             deaths = if (killed) target.summary.deaths + 1 else target.summary.deaths,
         )
         val events = mutableListOf<LanTcpMessage.MatchEvent>()
         events.add(
             LanTcpMessage.MatchEvent(
-                eventType = "DAMAGE",
+                eventType = if (enterDbno) "DBNO" else "DAMAGE",
                 actorId = shooterId,
                 targetId = target.summary.playerId,
                 amount = finalDmg,
                 isCrit = isCrit,
-                message = "${shooter.summary.callsign} hit ${target.summary.callsign} (${report.hitZone.label} -$finalDmg)",
+                message = if (enterDbno) {
+                    "${shooter.summary.callsign} knocked ${target.summary.callsign}!"
+                } else {
+                    "${shooter.summary.callsign} hit ${target.summary.callsign} (${report.hitZone.label} -$finalDmg)"
+                },
             ),
         )
 
         if (killed) {
+            // Spawn a host-authoritative Death Crate with the target's loot
+            val crateId = nextLootId++
+            loot.add(
+                LanLootItem(
+                    lootId = crateId,
+                    kind = "DEATH_CRATE",
+                    label = "${target.summary.callsign}'s Crate",
+                    amount = 1,
+                ),
+            )
             target.respawnAtMs = if (config.mode == GameMode.BATTLE_ROYALE) 0L else nowMs + config.respawnDelaySec * 1000L
             shooter.summary = shooter.summary.copy(
                 kills = shooter.summary.kills + 1,
@@ -317,54 +355,139 @@ class HostAuthoritativeEngine(
         val weapon = WeaponCatalog.weaponById(p.summary.weaponId)
         return when (req.action) {
             LanActionType.FIRE -> {
+                if (!p.summary.alive || p.summary.downed) return null
                 if (p.summary.ammoInMag > 0) p.summary = p.summary.copy(ammoInMag = p.summary.ammoInMag - 1)
                 null
             }
             LanActionType.RELOAD -> {
+                if (!p.summary.alive || p.summary.downed) return null
                 p.summary = p.summary.copy(ammoInMag = weapon.baseStats.magCapacity)
                 null
             }
             LanActionType.HEAL_MEDKIT -> {
-                if (!p.summary.alive || p.summary.medkits <= 0 || p.summary.health >= 100) return null
+                if (!p.summary.alive || p.summary.downed || p.summary.medkits <= 0 || p.summary.health >= 100) return null
                 p.summary = p.summary.copy(
                     medkits = p.summary.medkits - 1,
-                    health = (p.summary.health + 75).coerceAtMost(100),
+                    health = 100,
                 )
-                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 75, message = "${p.summary.callsign} used Medkit")
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 100, message = "${p.summary.callsign} used Medical Kit")
+            }
+            LanActionType.HEAL_FIRST_AID -> {
+                if (!p.summary.alive || p.summary.downed || p.summary.firstAidKits <= 0 || p.summary.health >= 75) return null
+                val nextHp = (p.summary.health + 75).coerceAtMost(75)
+                p.summary = p.summary.copy(firstAidKits = p.summary.firstAidKits - 1, health = nextHp)
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 75, message = "${p.summary.callsign} used First-Aid Kit")
             }
             LanActionType.HEAL_BANDAGE -> {
-                if (!p.summary.alive || p.summary.bandages <= 0 || p.summary.health >= 100) return null
+                if (!p.summary.alive || p.summary.downed || p.summary.bandages <= 0 || p.summary.health >= 75) return null
+                val nextHp = (p.summary.health + 15).coerceAtMost(75)
+                p.summary = p.summary.copy(bandages = p.summary.bandages - 1, health = nextHp)
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 15, message = "${p.summary.callsign} used Bandage")
+            }
+            LanActionType.HEAL_ENERGY -> {
+                if (!p.summary.alive || p.summary.downed || p.summary.energyDrinks <= 0 || p.summary.boost >= 100) return null
                 p.summary = p.summary.copy(
-                    bandages = p.summary.bandages - 1,
-                    health = (p.summary.health + 35).coerceAtMost(100),
+                    energyDrinks = p.summary.energyDrinks - 1,
+                    boost = (p.summary.boost + 40).coerceAtMost(100),
                 )
-                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 35, message = "${p.summary.callsign} used Bandage")
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 40, message = "${p.summary.callsign} used Energy Drink")
+            }
+            LanActionType.HEAL_SHIELD_CELL -> {
+                if (!p.summary.alive || p.summary.downed || p.summary.shieldCells <= 0 || p.summary.shield >= 50) return null
+                p.summary = p.summary.copy(
+                    shieldCells = p.summary.shieldCells - 1,
+                    shield = (p.summary.shield + 35).coerceAtMost(50),
+                )
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 35, message = "${p.summary.callsign} used Shield Cell")
+            }
+            LanActionType.HEAL_ARMOR_REPAIR -> {
+                if (!p.summary.alive || p.summary.downed || p.summary.armorKits <= 0 || p.summary.armor >= 100) return null
+                p.summary = p.summary.copy(
+                    armorKits = p.summary.armorKits - 1,
+                    armor = (p.summary.armor + 50).coerceAtMost(100),
+                )
+                LanTcpMessage.MatchEvent("HEAL", playerId, playerId, 50, message = "${p.summary.callsign} used Armor Repair Kit")
             }
             LanActionType.LOOT_PICKUP -> {
-                if (!p.summary.alive) return null
-                val idx = loot.indexOfFirst { it.lootId == req.targetId && it.claimedByPlayerId == null }
-                if (idx < 0) return null
+                if (!p.summary.alive || p.summary.downed) return null
+                val targetId = req.targetId ?: return null
+                val idx = loot.indexOfFirst { it.lootId == targetId && it.claimedByPlayerId == null && it.kind != "DEATH_CRATE" }
+                if (idx < 0 || !claimedLootIds.add(targetId)) return null
                 val item = loot[idx]
                 loot[idx] = item.copy(claimedByPlayerId = playerId)
                 when (item.kind) {
                     "MEDKIT" -> p.summary = p.summary.copy(medkits = p.summary.medkits + 1)
+                    "FIRST_AID" -> p.summary = p.summary.copy(firstAidKits = p.summary.firstAidKits + 1)
                     "BANDAGE" -> p.summary = p.summary.copy(bandages = p.summary.bandages + 1)
+                    "ENERGY" -> p.summary = p.summary.copy(energyDrinks = p.summary.energyDrinks + 1)
+                    "SHIELD" -> p.summary = p.summary.copy(shieldCells = p.summary.shieldCells + 1)
+                    "ARMOR_KIT" -> p.summary = p.summary.copy(armorKits = p.summary.armorKits + 1)
                     "ARMOR" -> p.summary = p.summary.copy(armor = (p.summary.armor + item.amount).coerceAtMost(100))
                     "AMMO" -> p.summary = p.summary.copy(ammoInMag = weapon.baseStats.magCapacity)
                 }
                 LanTcpMessage.MatchEvent("LOOT", playerId, item.lootId, item.amount, message = "${p.summary.callsign} looted ${item.label}")
             }
+            LanActionType.LOOT_DEATH_CRATE -> {
+                if (!p.summary.alive || p.summary.downed) return null
+                val targetId = req.targetId ?: return null
+                val idx = loot.indexOfFirst { it.lootId == targetId && it.claimedByPlayerId == null && it.kind == "DEATH_CRATE" }
+                if (idx < 0 || !claimedLootIds.add(targetId)) return null
+                val item = loot[idx]
+                loot[idx] = item.copy(claimedByPlayerId = playerId)
+                p.summary = p.summary.copy(
+                    medkits = p.summary.medkits + 1,
+                    shieldCells = p.summary.shieldCells + 1,
+                    ammoInMag = weapon.baseStats.magCapacity,
+                )
+                LanTcpMessage.MatchEvent("LOOT", playerId, item.lootId, 1, message = "${p.summary.callsign} looted ${item.label}")
+            }
             LanActionType.REQUEST_REVIVE -> {
+                if (!p.summary.downed) return null
                 LanTcpMessage.MatchEvent("INFO", playerId, message = "${p.summary.callsign} requested a revive!")
+            }
+            LanActionType.REVIVE_TEAMMATE -> {
+                if (!p.summary.alive || p.summary.downed) return null
+                val target = req.targetId?.let { players[it] } ?: return null
+                if (target.summary.playerId == playerId || !target.summary.downed) return null
+                if (config.mode.supportsTeams && target.summary.team != p.summary.team) return null
+                target.summary = target.summary.copy(alive = true, downed = false, health = 25)
+                LanTcpMessage.MatchEvent("REVIVE", playerId, target.summary.playerId, 25, message = "${p.summary.callsign} revived ${target.summary.callsign}!")
+            }
+            LanActionType.TRIGGER_RECALL_STATION -> {
+                if (!p.summary.alive || p.summary.downed || recallStationCharges <= 0) return null
+                val target = req.targetId?.let { players[it] } ?: return null
+                if (target.summary.alive || target.summary.downed || !target.summary.recallAvailable) return null
+                if (config.mode.supportsTeams && target.summary.team != p.summary.team) return null
+                recallStationCharges -= 1
+                val tw = WeaponCatalog.weaponById(target.summary.weaponId)
+                target.summary = target.summary.copy(
+                    alive = true,
+                    downed = false,
+                    health = 100,
+                    armor = 0,
+                    shield = 0,
+                    boost = 0,
+                    ammoInMag = tw.baseStats.magCapacity,
+                    recallAvailable = false,
+                )
+                LanTcpMessage.MatchEvent("RECALL", playerId, target.summary.playerId, 1, message = "${p.summary.callsign} recalled ${target.summary.callsign}!")
             }
             LanActionType.RESPAWN -> {
                 if (config.mode == GameMode.BATTLE_ROYALE || p.summary.alive) return null
                 if (nowMs >= p.respawnAtMs) {
-                    p.summary = p.summary.copy(alive = true, downed = false, health = 100, armor = 50, ammoInMag = weapon.baseStats.magCapacity)
+                    p.summary = p.summary.copy(alive = true, downed = false, health = 100, armor = 50, shield = 25, boost = 0, ammoInMag = weapon.baseStats.magCapacity)
                     LanTcpMessage.MatchEvent("RESPAWN", playerId, playerId, message = "${p.summary.callsign} respawned")
                 } else null
             }
         }
+    }
+
+    /** Prevents duplicate end-of-match reward payout across repeated requests. */
+    @Synchronized
+    fun claimMatchRewardsOnce(): Boolean {
+        if (phase != MatchPhase.FINISHED || rewardsIssued) return false
+        rewardsIssued = true
+        return true
     }
 
     @Synchronized

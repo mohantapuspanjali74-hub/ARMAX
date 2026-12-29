@@ -141,6 +141,15 @@ ARMAX/
 
 ---
 
+## Inventory, Healing, Revive & Survival (`0.11.0-inventory-survival`)
+
+- **Layered Vitals & 6 Timed Medical Items:** `Shield → Armor (50%) → HP → Boost` damage model with `Medical Kit`, `First-Aid Kit`, `Bandages`, `Energy Drink`, `Shield Cell`, and `Armor Repair Kit` — channeled with live progress bars, damage/cancel interruption safety (never consumed unless completed), and passive Boost HP regen.
+- **Interactive Backpack & Crates (`InventoryDrawerOverlay`):** `LV1` (`50`), `LV2` (`75`), and `LV3` (`105`) backpacks, Helmet/Vest/Beacon equipment slots, primary/secondary weapon swap, rarity tiers (`COMMON`..`LEGENDARY`), working `Pickup`/`Drop`/`Use`/`Discard`, Battle Royale `LOOT_CRATE`s, and enemy/player `DEATH_CRATE`s.
+- **DBNO, Revive & Recall (`ModeSurvivalRules`):** Squad-mode `DBNO` bleed-out, `5.0s` teammate revive (interruptible by damage + `2.0s` post-revive grace), arena **Recall Stations** with cooldowns/charges, and Battle Royale **Recall Beacons**.
+- **Host-Authoritative Security & Persistence:** `HostAuthoritativeEngine` rejects duplicate pickups, duplicate death-crate claims, duplicate match rewards, invalid heals, and cross-team revives/recalls. Offline SQLite `survival_stats` records `meds_used`, `revives_completed`, `recalls_used`, and `crates_looted`.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

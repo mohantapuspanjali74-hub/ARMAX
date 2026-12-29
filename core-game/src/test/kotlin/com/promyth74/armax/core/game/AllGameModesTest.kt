@@ -88,8 +88,12 @@ class AllGameModesTest {
         repeat(160) { engine.step(0.25f) }
         assertTrue("Safe zone must shrink: $r0 -> ${engine.safeZoneRadiusNorm}", engine.safeZoneRadiusNorm < r0)
 
-        // Eliminating player enters SPECTATING mode while rivals remain
+        // First fatal hit in BR Duo knocks player into DBNO; finishing hit eliminates into SPECTATING
         engine.applyDamageToPlayer(500)
+        assertEquals(LifeState.DBNO, engine.playerLifeState)
+        assertTrue(engine.playerDowned)
+        engine.applyDamageToPlayer(500)
+        assertEquals(LifeState.ELIMINATED, engine.playerLifeState)
         assertEquals(MatchLifecyclePhase.SPECTATING, engine.phase)
         assertNotNull(engine.spectatingTargetId)
         engine.cycleSpectateTarget()

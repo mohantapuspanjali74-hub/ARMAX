@@ -352,6 +352,16 @@ private fun ArmaxAppShell(
                     recentMatches = container.database.recentMatches(8)
                 }
             },
+            onSurvivalStatsRecorded = { medsUsed, revives, recalls, cratesLooted ->
+                scope.launch(Dispatchers.IO) {
+                    container.database.recordSurvivalStats(
+                        medsUsedDelta = medsUsed,
+                        revivesDelta = revives,
+                        recallsDelta = recalls,
+                        cratesLootedDelta = cratesLooted,
+                    )
+                }
+            },
         )
         else -> {
             TacticalTopoBackground {

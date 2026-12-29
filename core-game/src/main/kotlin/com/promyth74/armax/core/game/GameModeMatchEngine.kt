@@ -134,11 +134,24 @@ class GameModeMatchEngine(
 
     var waveNumber: Int = 1
         private set
+    val inventory: PlayerInventoryController = PlayerInventoryController(playerWeaponId)
+    val survivalRules: ModeSurvivalRules = ModeSurvivalRules.forMode(effectiveMode, rules.brFormat)
+
     var playerHp: Int = rules.startingHealth.coerceIn(50, 300)
         private set
     var playerMaxHp: Int = rules.startingHealth.coerceIn(50, 300)
         private set
     var playerArmor: Int = rules.startingArmor.coerceIn(0, 150)
+        private set
+    var playerShield: Int = 25
+        private set
+    var playerMaxShield: Int = 50
+        private set
+    var playerBoost: Int = 0
+        private set
+    var playerLifeState: LifeState = LifeState.ALIVE
+        private set
+    var playerBleedOutSec: Float = 0f
         private set
     var playerAlive: Boolean = true
         private set
@@ -148,9 +161,16 @@ class GameModeMatchEngine(
         private set
     var playerScore: Int = 0
         private set
-    var playerMedkits: Int = 2
+    val playerMedkits: Int get() = inventory.countOf(HealItem.MEDKIT)
+    val playerBandages: Int get() = inventory.countOf(HealItem.BANDAGE)
+    val playerDowned: Boolean get() = playerLifeState == LifeState.DBNO
+    val totalCratesLooted: Int get() = inventory.cratesLootedCount
+    val totalMedsUsed: Int get() = inventory.medsUsedCount
+    var revivesCompleted: Int = 0
         private set
-    var playerBandages: Int = 3
+    var recallsUsed: Int = 0
+        private set
+    var activeRevive: ReviveSession? = null
         private set
     var playerRespawnRemainingSec: Float = 0f
         private set
@@ -180,31 +200,71 @@ class GameModeMatchEngine(
     private val _loot = mutableListOf<MatchLootPickup>()
     val loot: List<MatchLootPickup> get() = _loot
 
+    private val _worldCrates = mutableListOf<WorldLootCrate>()
+    val worldCrates: List<WorldLootCrate> get() = _worldCrates
+
+    private val _recallStations = mutableListOf<RecallStation>()
+    val recallStations: List<RecallStation> get() = _recallStations
+
     private val _killFeed = mutableListOf<MatchKillFeedEntry>()
     val killFeed: List<MatchKillFeedEntry> get() = _killFeed
 
     private var feedSeq = 1L
     private var lastZoneTickSec = 0f
+    private var lastBoostTickSec = 0f
+    private var reviveGraceSec = 0f
     private var enemySeq = 1
-    private val survivalMachine = SurvivalStateMachine(squadAliveOnKnock = false)
+    private var crateSeq = 1
+    private val survivalMachine = SurvivalStateMachine(
+        baseBleedOutSec = survivalRules.bleedOutSec,
+        reviveHoldSec = survivalRules.reviveHoldSec,
+        squadAliveOnKnock = survivalRules.enableDbno,
+    )
 
     val allowedWeapons: List<WeaponDefinition>
         get() = WeaponCatalog.weapons.filter { rules.weaponRestriction.isAllowed(it) }.ifEmpty { WeaponCatalog.weapons }
 
+    fun currentVitals(): PlayerVitalState = PlayerVitalState(
+        health = playerHp,
+        maxHealth = playerMaxHp,
+        armor = playerArmor,
+        maxArmor = 100,
+        shield = playerShield,
+        maxShield = playerMaxShield,
+        boost = playerBoost,
+        lifeState = playerLifeState,
+        bleedOutRemainingSec = playerBleedOutSec,
+        recallAvailable = inventory.equipment.recallBeacons > 0 || _recallStations.any { it.isReady },
+    )
+
     fun startFromLobby(skipCountdown: Boolean = false) {
         _enemies.clear()
         _loot.clear()
+        _worldCrates.clear()
+        _recallStations.clear()
         _killFeed.clear()
+        inventory.reset(playerWeaponId)
         rewards = null
         elapsedSec = 0f
+        lastZoneTickSec = 0f
+        lastBoostTickSec = 0f
+        reviveGraceSec = 0f
+        crateSeq = 1
         remainingSec = rules.durationSec.toFloat()
         waveNumber = 1
         playerHp = playerMaxHp
         playerArmor = rules.startingArmor.coerceIn(0, 150)
+        playerShield = 25
+        playerBoost = 0
+        playerLifeState = LifeState.ALIVE
+        playerBleedOutSec = 0f
         playerAlive = true
         playerKills = 0
         playerDeaths = 0
         playerScore = 0
+        revivesCompleted = 0
+        recallsUsed = 0
+        activeRevive = null
         playerRespawnRemainingSec = 0f
         redTeamScore = 0
         blueTeamScore = 0
@@ -213,6 +273,7 @@ class GameModeMatchEngine(
         spectatingTargetId = null
 
         seedMapLoot()
+        seedWorldCratesAndRecallStations()
         spawnWaveOrRoster(wave = 1)
 
         phase = when {
@@ -223,11 +284,27 @@ class GameModeMatchEngine(
         dropPhaseSec = if (effectiveMode == GameMode.BATTLE_ROYALE) 4.0f else 0f
     }
 
+    private fun seedWorldCratesAndRecallStations() {
+        val crateCount = if (effectiveMode == GameMode.BATTLE_ROYALE) 6 else 3
+        for (i in 0 until crateCount) {
+            val bearing = -65f + i * (130f / (crateCount - 1).coerceAtLeast(1))
+            val seed = if (i == crateCount - 1) 9 else (i * 2 + 1)
+            _worldCrates.add(PlayerInventoryController.generateBattleRoyaleCrate("crate_${crateSeq++}", bearing, seed))
+        }
+        if (survivalRules.enableRecallStations) {
+            _recallStations.add(RecallStation("rc_alpha", "Alpha Recall Tower", cooldownRemainingSec = 0f, chargesRemaining = 2))
+            _recallStations.add(RecallStation("rc_bravo", "Bravo Recall Beacon", cooldownRemainingSec = 0f, chargesRemaining = 1))
+        }
+    }
+
     private fun seedMapLoot() {
         val kinds = listOf(
-            Triple("MEDKIT", "Medkit +75 HP", 75),
-            Triple("BANDAGE", "Bandage +35 HP", 35),
+            Triple("MEDKIT", "Medical Kit +100 HP", 100),
+            Triple("FIRST_AID", "First-Aid Kit +75 HP", 75),
+            Triple("BANDAGE", "Bandage +15 HP", 15),
+            Triple("SHIELD", "Shield Cell +35 SHD", 35),
             Triple("ARMOR", "Armor +40", 40),
+            Triple("ENERGY", "Energy Drink +40 BST", 40),
             Triple("AMMO", "Ammo Pack", 1),
         )
         map.lootPoints.take(if (effectiveMode == GameMode.BATTLE_ROYALE) 10 else 4).forEachIndexed { idx, _ ->
@@ -303,11 +380,12 @@ class GameModeMatchEngine(
             GameMode.BATTLE_ROYALE -> {
                 val count = rules.botCount.coerceIn(2, (rules.maxPlayers - 1).coerceAtLeast(2))
                 val squadSize = rules.brFormat.teamSize
+                val maxAllies = (squadSize - 1).coerceAtMost((count - 1).coerceAtLeast(0))
                 for (i in 0 until count) {
                     val w = pool[i % pool.size]
                     val team = when {
                         squadSize == 1 -> TeamSide.NONE
-                        i < squadSize - 1 -> playerTeam
+                        i < maxAllies -> playerTeam
                         else -> TeamSide.BLUE
                     }
                     _enemies.add(
@@ -480,14 +558,81 @@ class GameModeMatchEngine(
 
         elapsedSec += dt
         remainingSec = (rules.durationSec - elapsedSec).coerceAtLeast(0f)
+        if (reviveGraceSec > 0f) {
+            reviveGraceSec = (reviveGraceSec - dt).coerceAtLeast(0f)
+        }
+
+        // Tick recall station cooldowns
+        for (i in _recallStations.indices) {
+            val st = _recallStations[i]
+            if (st.cooldownRemainingSec > 0f) {
+                _recallStations[i] = st.copy(cooldownRemainingSec = (st.cooldownRemainingSec - dt).coerceAtLeast(0f))
+            }
+        }
+
+        // Tick timed medical channel (consumes item ONLY on completion)
+        if (playerAlive && inventory.activeChannel != null) {
+            val completedLabel = inventory.activeChannel?.healItem?.label
+            val (nextVitals, completed) = inventory.tickChannel(dt, currentVitals())
+            if (completed) {
+                playerHp = nextVitals.health
+                playerArmor = nextVitals.armor
+                playerShield = nextVitals.shield
+                playerBoost = nextVitals.boost
+                pushFeed("Used ${completedLabel ?: "item"}", false, nowMs)
+            }
+        }
+
+        // Passive boost regeneration when Boost bar > 0
+        if (playerAlive && playerBoost > 0 && elapsedSec - lastBoostTickSec >= 2.0f) {
+            lastBoostTickSec = elapsedSec
+            playerHp = (playerHp + 2).coerceAtMost(playerMaxHp)
+            playerBoost = (playerBoost - 4).coerceAtLeast(0)
+        }
+
+        // DBNO bleed-out countdown
+        if (playerLifeState == LifeState.DBNO) {
+            val next = survivalMachine.tickBleedOut(currentVitals(), dt)
+            playerBleedOutSec = next.bleedOutRemainingSec
+            if (next.lifeState == LifeState.ELIMINATED) {
+                activeRevive = null
+                handlePlayerEliminated(nowMs)
+            }
+        }
+
+        // Active revive session progress (teammate revive or assisted self-revive)
+        activeRevive?.let { rev ->
+            val updated = rev.copy(elapsedSec = rev.elapsedSec + dt)
+            if (updated.isComplete) {
+                activeRevive = null
+                revivesCompleted += 1
+                if (rev.targetId == "player" && playerLifeState == LifeState.DBNO) {
+                    playerLifeState = LifeState.ALIVE
+                    playerAlive = true
+                    playerHp = 25
+                    playerBleedOutSec = 0f
+                    reviveGraceSec = 2.0f
+                    pushFeed("$playerCallsign revived!", true, nowMs)
+                } else {
+                    pushFeed("Teammate ${rev.targetId} revived!", true, nowMs)
+                }
+            } else {
+                activeRevive = updated
+            }
+        }
 
         // Player respawn handling
-        if (!playerAlive && rules.respawnEnabled && effectiveMode != GameMode.BATTLE_ROYALE) {
+        if (!playerAlive && playerLifeState == LifeState.ELIMINATED && rules.respawnEnabled && effectiveMode != GameMode.BATTLE_ROYALE) {
             playerRespawnRemainingSec = (playerRespawnRemainingSec - dt).coerceAtLeast(0f)
             if (playerRespawnRemainingSec <= 0f) {
                 playerAlive = true
+                playerLifeState = LifeState.ALIVE
+                playerBleedOutSec = 0f
                 playerHp = playerMaxHp
                 playerArmor = rules.startingArmor.coerceIn(0, 150)
+                playerShield = 25
+                playerBoost = 0
+                reviveGraceSec = 2.0f
                 pushFeed("$playerCallsign respawned", false, nowMs)
             }
         }
@@ -566,7 +711,7 @@ class GameModeMatchEngine(
             var cd = (e.attackCooldownSec - dt)
             var finalAnim = nextAnim
             val isEnemyToPlayer = !effectiveMode.supportsTeams || e.team != playerTeam
-            if (nextSpawn <= 0f && cd <= 0f && playerAlive && isEnemyToPlayer && phase == MatchLifecyclePhase.ACTIVE) {
+            if (nextSpawn <= 0f && cd <= 0f && playerAlive && reviveGraceSec <= 0f && isEnemyToPlayer && phase == MatchLifecyclePhase.ACTIVE) {
                 cd = (rules.botDifficulty.reactionSec + 0.8f)
                 finalAnim = EnemyAnimState.ATTACK
                 val roll = ((elapsedSec * 100f + e.phaseOffsetRad * 31f) % 100f) / 100f
@@ -631,6 +776,27 @@ class GameModeMatchEngine(
             if (effectiveMode == GameMode.TEAM_DEATHMATCH) {
                 redTeamScore += 1
             }
+            // Spawn a lootable Death Crate containing dropped supplies
+            val deathCrateId = "death_${crateSeq++}"
+            val dropItems = mutableListOf(
+                InventoryItem("${deathCrateId}_shd", "Shield Cell", InventoryCategory.SHIELD, ItemRarity.RARE, 1, 3, 6, healItem = HealItem.SHIELD_CELL),
+                InventoryItem("${deathCrateId}_ammo", "Ammo Pack", InventoryCategory.AMMO, ItemRarity.COMMON, 1, 0, 10),
+            )
+            if (e.kind.isBoss) {
+                dropItems.add(InventoryItem("${deathCrateId}_med", "Medical Kit", InventoryCategory.MEDICAL, ItemRarity.EPIC, 1, 8, 3, healItem = HealItem.MEDKIT))
+                dropItems.add(InventoryItem("${deathCrateId}_bcn", "Recall Beacon", InventoryCategory.RECALL_BEACON, ItemRarity.LEGENDARY, 1, 0, 2))
+            } else {
+                dropItems.add(InventoryItem("${deathCrateId}_bnd", "Bandages", InventoryCategory.MEDICAL, ItemRarity.COMMON, 1, 2, 10, healItem = HealItem.BANDAGE))
+            }
+            _worldCrates.add(
+                WorldLootCrate(
+                    crateId = deathCrateId,
+                    kind = CrateKind.DEATH_CRATE,
+                    label = "${e.name}'s Crate",
+                    bearingDeg = e.bearingDeg,
+                    items = dropItems,
+                ),
+            )
             val msg = if (e.kind.isBoss) "BOSS ELIMINATED: ${e.name} (+500)" else "$playerCallsign eliminated ${e.name} ${if (isHeadshot) "[HS]" else ""}"
             val entry = pushFeed(msg, isHeadshot || e.kind.isBoss, nowMs)
 
@@ -652,31 +818,51 @@ class GameModeMatchEngine(
     }
 
     fun applyDamageToPlayer(rawDamage: Int, nowMs: Long = System.currentTimeMillis()) {
-        if (!playerAlive || rawDamage <= 0) return
-        val next = survivalMachine.applyDamage(
-            PlayerVitalState(health = playerHp, maxHealth = playerMaxHp, armor = playerArmor, lifeState = LifeState.ALIVE),
-            rawDamage,
-        )
+        if (phase == MatchLifecyclePhase.FINISHED || playerLifeState == LifeState.ELIMINATED || rawDamage <= 0) return
+        // Damage interrupts active medical channeling and revives!
+        if (inventory.interruptChannel()) {
+            pushFeed("Heal interrupted by damage!", false, nowMs)
+        }
+        if (activeRevive != null) {
+            activeRevive = null
+            pushFeed("Revive interrupted by damage!", false, nowMs)
+        }
+
+        val next = survivalMachine.applyDamage(currentVitals(), rawDamage)
         playerHp = next.health
         playerArmor = next.armor
-        if (next.lifeState != LifeState.ALIVE) {
+        playerShield = next.shield
+        playerBleedOutSec = next.bleedOutRemainingSec
+        if (next.lifeState == LifeState.DBNO && playerLifeState != LifeState.DBNO) {
+            playerLifeState = LifeState.DBNO
             playerAlive = false
-            playerDeaths += 1
-            if (effectiveMode == GameMode.TEAM_DEATHMATCH) blueTeamScore += 1
-            pushFeed("$playerCallsign was eliminated", false, nowMs)
-            if (effectiveMode == GameMode.BATTLE_ROYALE) {
-                val aliveEnemy = _enemies.firstOrNull { it.alive }
-                if (aliveEnemy != null) {
-                    phase = MatchLifecyclePhase.SPECTATING
-                    spectatingTargetId = aliveEnemy.id
-                } else {
-                    finishMatch("DEFEATED", nowMs)
-                }
-            } else if (rules.respawnEnabled) {
-                playerRespawnRemainingSec = rules.respawnDelaySec.toFloat()
+            pushFeed("$playerCallsign KNOCKED (DBNO)!", true, nowMs)
+        } else if (next.lifeState == LifeState.ELIMINATED) {
+            handlePlayerEliminated(nowMs)
+        }
+    }
+
+    private fun handlePlayerEliminated(nowMs: Long) {
+        if (playerLifeState == LifeState.ELIMINATED && !playerAlive) return
+        playerLifeState = LifeState.ELIMINATED
+        playerAlive = false
+        playerBleedOutSec = 0f
+        playerDeaths += 1
+        _worldCrates.add(inventory.buildDeathCrate(playerCallsign, 0f))
+        if (effectiveMode == GameMode.TEAM_DEATHMATCH) blueTeamScore += 1
+        pushFeed("$playerCallsign was eliminated", false, nowMs)
+        if (effectiveMode == GameMode.BATTLE_ROYALE) {
+            val aliveEnemy = _enemies.firstOrNull { it.alive }
+            if (aliveEnemy != null) {
+                phase = MatchLifecyclePhase.SPECTATING
+                spectatingTargetId = aliveEnemy.id
             } else {
-                finishMatch("SURVIVAL ENDED", nowMs)
+                finishMatch("DEFEATED", nowMs)
             }
+        } else if (rules.respawnEnabled) {
+            playerRespawnRemainingSec = rules.respawnDelaySec.toFloat()
+        } else {
+            finishMatch("SURVIVAL ENDED", nowMs)
         }
     }
 
@@ -685,32 +871,135 @@ class GameModeMatchEngine(
         val idx = _loot.indexOfFirst { it.id == lootId && !it.claimed }
         if (idx < 0) return false
         val item = _loot[idx]
-        _loot[idx] = item.copy(claimed = true)
-        when (item.kind) {
-            "MEDKIT" -> playerMedkits += 1
-            "BANDAGE" -> playerBandages += 1
-            "ARMOR" -> playerArmor = (playerArmor + item.amount).coerceAtMost(100)
-            "AMMO" -> playerScore += 25
+        val pickupRes = when (item.kind) {
+            "MEDKIT" -> inventory.tryPickup(InventoryItem("med_medkit", "Medical Kit", InventoryCategory.MEDICAL, ItemRarity.RARE, 1, 8, 3, healItem = HealItem.MEDKIT))
+            "FIRST_AID" -> inventory.tryPickup(InventoryItem("med_firstaid", "First-Aid Kit", InventoryCategory.MEDICAL, ItemRarity.UNCOMMON, 1, 5, 4, healItem = HealItem.FIRST_AID))
+            "BANDAGE" -> inventory.tryPickup(InventoryItem("med_bandage", "Bandages", InventoryCategory.MEDICAL, ItemRarity.COMMON, 1, 2, 10, healItem = HealItem.BANDAGE))
+            "ENERGY" -> inventory.tryPickup(InventoryItem("med_energy", "Energy Drink", InventoryCategory.MEDICAL, ItemRarity.UNCOMMON, 1, 3, 5, healItem = HealItem.ENERGY_DRINK))
+            "SHIELD" -> inventory.tryPickup(InventoryItem("med_shield", "Shield Cell", InventoryCategory.SHIELD, ItemRarity.RARE, 1, 3, 6, healItem = HealItem.SHIELD_CELL))
+            "ARMOR" -> {
+                playerArmor = (playerArmor + item.amount).coerceAtMost(100)
+                InventoryResult.Ok("+${item.amount} Armor")
+            }
+            "AMMO" -> {
+                playerScore += 25
+                inventory.tryPickup(InventoryItem("loot_ammo_${item.id}", "Ammo Pack", InventoryCategory.AMMO, ItemRarity.COMMON, 1, 0, 10))
+            }
+            else -> InventoryResult.Failed("Unknown loot")
         }
-        pushFeed("Looted ${item.label}", false, nowMs)
+        return if (pickupRes is InventoryResult.Ok) {
+            _loot[idx] = item.copy(claimed = true)
+            inventory.recordCrateLooted()
+            pushFeed("Looted ${item.label}", false, nowMs)
+            true
+        } else {
+            val reason = (pickupRes as? InventoryResult.Failed)?.reason ?: "Cannot loot"
+            pushFeed(reason, false, nowMs)
+            false
+        }
+    }
+
+    fun lootCrateItem(crateId: String, itemId: String, nowMs: Long = System.currentTimeMillis()): InventoryResult {
+        if (!playerAlive) return InventoryResult.Failed("Eliminated")
+        val crateIdx = _worldCrates.indexOfFirst { it.crateId == crateId }
+        if (crateIdx < 0) return InventoryResult.Failed("Crate missing")
+        val crate = _worldCrates[crateIdx]
+        val item = crate.items.firstOrNull { it.id == itemId } ?: return InventoryResult.Failed("Item already taken")
+        val res = inventory.tryPickup(item)
+        if (res is InventoryResult.Ok) {
+            val remaining = crate.items.filterNot { it.id == itemId }
+            _worldCrates[crateIdx] = crate.copy(items = remaining)
+            inventory.recordCrateLooted()
+            pushFeed("Crate: ${res.message}", item.rarity.ordinal >= 3, nowMs)
+        }
+        return res
+    }
+
+    fun dropInventoryItem(itemId: String, qty: Int = 1, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val droppedCrate = inventory.dropItem(itemId, qty, bearingDeg = 0f) ?: return false
+        _worldCrates.add(droppedCrate)
+        pushFeed("Dropped ${droppedCrate.label}", false, nowMs)
         return true
     }
 
-    fun useHealItem(item: HealItem): Boolean {
-        if (!playerAlive || playerHp >= playerMaxHp) return false
-        when (item) {
-            HealItem.MEDKIT -> {
-                if (playerMedkits <= 0) return false
-                playerMedkits -= 1
-            }
-            HealItem.BANDAGE -> {
-                if (playerBandages <= 0) return false
-                playerBandages -= 1
-            }
-            HealItem.ENERGY_DRINK -> return false
+    fun discardInventoryItem(itemId: String, qty: Int = 1): Boolean = inventory.discardItem(itemId, qty)
+
+    fun swapWeaponSlots() {
+        inventory.swapWeapons()
+    }
+
+    fun startMedical(item: HealItem, nowMs: Long = System.currentTimeMillis()): InventoryResult {
+        val res = inventory.startMedicalChannel(item, currentVitals())
+        if (res is InventoryResult.Ok) {
+            pushFeed(res.message, false, nowMs)
         }
-        playerHp = (playerHp + item.healthRestore).coerceAtMost(playerMaxHp)
+        return res
+    }
+
+    fun cancelMedical(): Boolean = inventory.interruptChannel()
+
+    fun useHealItem(item: HealItem): Boolean = startMedical(item) is InventoryResult.Ok
+
+    fun startReviveTeammate(targetId: String = "player", nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!survivalRules.enableTeammateRevive) return false
+        if (activeRevive != null) return false
+        val canStart = if (targetId == "player") {
+            playerLifeState == LifeState.DBNO
+        } else {
+            playerAlive
+        }
+        if (!canStart) return false
+        activeRevive = ReviveSession(reviverId = "squad", targetId = targetId, holdSec = survivalRules.reviveHoldSec)
+        pushFeed("Reviving $targetId (${survivalRules.reviveHoldSec.toInt()}s)...", true, nowMs)
         return true
+    }
+
+    fun interruptRevive(): Boolean {
+        val had = activeRevive != null
+        activeRevive = null
+        return had
+    }
+
+    fun triggerRecallStation(stationId: String, nowMs: Long = System.currentTimeMillis()): InventoryResult {
+        if (!survivalRules.enableRecallStations) return InventoryResult.Failed("Recall disabled in mode")
+        val idx = _recallStations.indexOfFirst { it.stationId == stationId }
+        if (idx < 0) return InventoryResult.Failed("Station not found")
+        val st = _recallStations[idx]
+        if (!st.isReady) return InventoryResult.Failed("Station cooling down or depleted")
+        _recallStations[idx] = st.copy(chargesRemaining = st.chargesRemaining - 1, cooldownRemainingSec = 20f)
+        recallsUsed += 1
+        if (playerLifeState != LifeState.ALIVE) {
+            playerLifeState = LifeState.ALIVE
+            playerAlive = true
+            playerHp = playerMaxHp
+            playerArmor = 0
+            playerShield = 0
+            playerBoost = 0
+            playerBleedOutSec = 0f
+            phase = MatchLifecyclePhase.ACTIVE
+            spectatingTargetId = null
+        }
+        pushFeed("RECALL STATION ACTIVE (${st.label})!", true, nowMs)
+        return InventoryResult.Ok("Redeployed via ${st.label}")
+    }
+
+    fun useRecallBeacon(nowMs: Long = System.currentTimeMillis()): InventoryResult {
+        if (!survivalRules.enableRecallBeacon) return InventoryResult.Failed("Recall beacon disabled in mode")
+        if (playerLifeState == LifeState.ALIVE) return InventoryResult.Failed("Already active")
+        if (!inventory.consumeRecallBeacon()) return InventoryResult.Failed("No Recall Beacon equipped")
+        recallsUsed += 1
+        playerLifeState = LifeState.ALIVE
+        playerAlive = true
+        playerHp = playerMaxHp
+        playerArmor = 0
+        playerShield = 25
+        playerBoost = 0
+        playerBleedOutSec = 0f
+        activeRevive = null
+        phase = MatchLifecyclePhase.ACTIVE
+        spectatingTargetId = null
+        pushFeed("RECALL BEACON USED — BACK IN ACTION!", true, nowMs)
+        return InventoryResult.Ok("Redeployed via Recall Beacon")
     }
 
     fun cycleSpectateTarget() {

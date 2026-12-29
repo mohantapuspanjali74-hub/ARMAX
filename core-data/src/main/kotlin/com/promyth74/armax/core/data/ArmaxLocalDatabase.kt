@@ -52,6 +52,14 @@ data class SavedLoadoutRecord(
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
+data class SurvivalStatsRecord(
+    val medsUsed: Int = 0,
+    val revivesCompleted: Int = 0,
+    val recallsUsed: Int = 0,
+    val cratesLooted: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
 object XpProgression {
     const val XP_PER_LEVEL = 500L
 
@@ -73,6 +81,25 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
     DATABASE_VERSION,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun ensureSurvivalStatsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS survival_stats (
+                id INTEGER PRIMARY KEY,
+                meds_used INTEGER NOT NULL DEFAULT 0,
+                revives_completed INTEGER NOT NULL DEFAULT 0,
+                recalls_used INTEGER NOT NULL DEFAULT 0,
+                crates_looted INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO survival_stats (id, meds_used, revives_completed, recalls_used, crates_looted, updated_at_ms) VALUES (1, 0, 0, 0, 0, ?)",
+            arrayOf(System.currentTimeMillis()),
+        )
+    }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -127,6 +154,7 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent(),
         )
+        ensureSurvivalStatsTable(db)
 
         val now = System.currentTimeMillis()
         val seed = ContentValues().apply {
@@ -143,8 +171,16 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         ArmaxLogger.i("DB", "Created ARMAX local SQLite database v$DATABASE_VERSION")
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            ensureSurvivalStatsTable(db)
+        }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         ArmaxLogger.w("DB", "Database schema upgrade requested ($oldVersion -> $newVersion)")
+        ensureSurvivalStatsTable(db)
     }
 
     fun getOrCreateProfile(): PlayerProfileRecord = runCatching {
@@ -348,6 +384,55 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
             if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }.getOrDefault(0)
+
+    fun getSurvivalStats(): SurvivalStatsRecord = runCatching {
+        readableDatabase.rawQuery(
+            "SELECT meds_used, revives_completed, recalls_used, crates_looted, updated_at_ms FROM survival_stats WHERE id = 1",
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                SurvivalStatsRecord(
+                    medsUsed = cursor.getInt(0),
+                    revivesCompleted = cursor.getInt(1),
+                    recallsUsed = cursor.getInt(2),
+                    cratesLooted = cursor.getInt(3),
+                    updatedAtMs = cursor.getLong(4),
+                )
+            } else {
+                SurvivalStatsRecord()
+            }
+        }
+    }.getOrDefault(SurvivalStatsRecord())
+
+    fun recordSurvivalStats(
+        medsUsedDelta: Int = 0,
+        revivesDelta: Int = 0,
+        recallsDelta: Int = 0,
+        cratesLootedDelta: Int = 0,
+    ): SurvivalStatsRecord {
+        val current = getSurvivalStats()
+        val next = SurvivalStatsRecord(
+            medsUsed = current.medsUsed + medsUsedDelta.coerceAtLeast(0),
+            revivesCompleted = current.revivesCompleted + revivesDelta.coerceAtLeast(0),
+            recallsUsed = current.recallsUsed + recallsDelta.coerceAtLeast(0),
+            cratesLooted = current.cratesLooted + cratesLootedDelta.coerceAtLeast(0),
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        runCatching {
+            val cv = ContentValues().apply {
+                put("id", 1)
+                put("meds_used", next.medsUsed)
+                put("revives_completed", next.revivesCompleted)
+                put("recalls_used", next.recallsUsed)
+                put("crates_looted", next.cratesLooted)
+                put("updated_at_ms", next.updatedAtMs)
+            }
+            writableDatabase.insertWithOnConflict("survival_stats", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed recording survival_stats", err)
+        }
+        return next
+    }
 
     companion object {
         const val DATABASE_NAME = "armax_local.db"
