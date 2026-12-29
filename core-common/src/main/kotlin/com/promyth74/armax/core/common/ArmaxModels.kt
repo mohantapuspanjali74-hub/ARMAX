@@ -6,8 +6,8 @@ object ArmaxIdentity {
     const val APP_NAME = "ARMAX"
     const val DEVELOPER = "PRO.MYTH.74"
     const val APPLICATION_ID = "com.promyth74.armax"
-    const val VERSION_NAME = "0.8.0-advanced-scope-system"
-    const val VERSION_CODE = 8
+    const val VERSION_NAME = "0.9.0-offline-lan-multiplayer"
+    const val VERSION_CODE = 9
     const val PROTOCOL_VERSION = 1
 
     const val LAN_TCP_CONTROL_PORT = 50741

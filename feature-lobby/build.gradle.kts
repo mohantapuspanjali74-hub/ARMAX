@@ -21,4 +21,7 @@ dependencies {
     api(project(":core-data"))
     api(project(":core-game"))
     api(project(":core-theme"))
+    api(project(":core-network"))
+    api(project(":core-camera"))
+    implementation(libs.androidx.lifecycle.runtime.compose)
 }

@@ -325,6 +325,14 @@ fun UniversalArCombatScreen(
                         text = if (hitEvent.isCrit) "HEADSHOT ${hitEvent.damage}" else "${hitEvent.hitZone.label} ${hitEvent.damage}",
                         color = hitMarkerColor,
                     )
+                    if (com.promyth74.armax.core.network.LanSessionHolder.isActive) {
+                        val snap = com.promyth74.armax.core.network.LanSessionHolder.currentUiState?.value?.snapshot
+                        val myId = com.promyth74.armax.core.network.LanSessionHolder.currentUiState?.value?.localPlayerId ?: 0
+                        val targetPeer = snap?.players?.firstOrNull { it.connected && it.playerId != myId }
+                        if (targetPeer != null) {
+                            com.promyth74.armax.core.network.LanSessionHolder.sendHitReport(targetPeer.playerId, hitEvent.hitZone)
+                        }
+                    }
                 }
                 combatUiTick += 1L
                 return
@@ -372,7 +380,12 @@ fun UniversalArCombatScreen(
         val now = System.currentTimeMillis()
         val attempt = combatEngine.tryFire(nowMs = now, isAds = adsActive)
         when (attempt.status) {
-            FireAttemptStatus.FIRED -> handleFiredShot(attempt, now)
+            FireAttemptStatus.FIRED -> {
+                if (com.promyth74.armax.core.network.LanSessionHolder.isActive) {
+                    com.promyth74.armax.core.network.LanSessionHolder.sendAction(com.promyth74.armax.core.network.LanActionType.FIRE)
+                }
+                handleFiredShot(attempt, now)
+            }
             FireAttemptStatus.EMPTY_MAG -> {
                 audioEngine.playSfx(SfxCue.DRY_FIRE, sfxVolume)
                 emitPopup("EMPTY — RELOAD", ArmaxColors.Amber)
@@ -423,10 +436,15 @@ fun UniversalArCombatScreen(
 
     // 60 Hz UI animation, smooth ADS easing, weapon timers, burst queue, particle physics & IMU loop
     LaunchedEffect(Unit) {
+        var lanInputDiv = 0
         while (true) {
             val now = System.currentTimeMillis()
             val dt = 0.016f
             poseState = imuProvider.currentPose()
+            lanInputDiv = (lanInputDiv + 1) % 4
+            if (lanInputDiv == 0 && com.promyth74.armax.core.network.LanSessionHolder.isActive) {
+                com.promyth74.armax.core.network.LanSessionHolder.sendPoseInput(poseState.yawDeg, poseState.pitchDeg)
+            }
             val targetBlend = if (adsActive) 1.0f else 0.0f
             val adsStep = dt / (combatEngine.activeStatsAndScope.first.adsSpeedMs.coerceAtLeast(90) / 1000f)
             adsBlend = when {
@@ -773,6 +791,9 @@ fun UniversalArCombatScreen(
                 )
             }
         }
+
+        // 2.5) Live Offline LAN Scoreboard, Zone, Events & Quick-Comms Strip (when in LAN session)
+        LanCombatOverlay(modifier = Modifier.fillMaxSize())
 
         // 3) Popups & Elimination Banner
         damagePopups.lastOrNull()?.let { pop ->

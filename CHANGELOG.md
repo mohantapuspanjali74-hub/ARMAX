@@ -2,6 +2,24 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.9.0-offline-lan-multiplayer] — 2026-12-29 (Prompt 9)
+
+### Added
+- **Architecture Spec (`docs/OFFLINE_LAN_MULTIPLAYER.md`):** Documented Hotspot / Wi-Fi / Wi-Fi Direct connection modes, dual-channel TCP `50741` + UDP `50742` + Discovery `50743`, QR security policy (zero private credentials), host-authoritative anti-cheat rules, reconnection, deterministic host migration, and future optional LAN voice.
+- **Protocol, HMAC-SHA256 Auth & ZXing QR (`:core-network/LanProtocol.kt`, `LanStateModels.kt`):** Added `LanMessageAuth` (truncated 8-byte HMAC-SHA256 tags on UDP + hex tags on TCP), `LanValidators` (strict IPv4/port/protocol checks), `LanQrMatrix` (offline ZXing `QRCodeWriter`), `LanTcpMessage` sealed protocol (join/ready/team/config/start/kick/chat/action/hit_report/event/migration/ping/pong), `LanSnapshotInterpolator`, `ClientPredictionBuffer`, and `HostMigrationSelector`.
+- **Host-Authoritative Engine (`:core-network/HostAuthoritativeEngine.kt`):** Thread-safe authority owning match state, HP/armor, weapon-catalog damage & fire-rate gating (never trusts client damage/kills), friendly fire rules, ammo/inventory, loot spawns & pickups, 5-phase Battle Royale safe zone, timer, respawn, victory conditions, heartbeats, timeout eviction, reconnect token restore, and migration snapshots.
+- **Real Dual-Channel Transport (`:core-network/LanTransport.kt`):** `LanHostServer`, `LanClientSession`, `LanDiscoveryScanner`, `LanIpHelper`, and process-wide `LanSessionHolder` with 20 Hz UDP broadcasts, 1.5s heartbeat pings, 6s timeouts, exponential reconnect backoff, and `HostMigrationNotice` handoff.
+- **Full Offline LAN Lobby & Wi-Fi Direct (`:feature-lobby/LanLobbyScreen.kt`, `WifiDirectAndQrHelper.kt`):** Replaced placeholder screen with Hotspot/Wi-Fi/Wi-Fi Direct selector, `WifiP2pManager` wrapper, Host config controls (mode, 2–8 configurable player cap, friendly fire, score/timer, Safe Zone), Nearby Discovery list, live ZXing `QrCodeCanvas`, offline CameraX Y-plane `OfflineQrScannerDialog`, Manual IP connect, player list with Ready/Team/Kick/Lock/Start, and Team/All chat + quick callouts.
+- **In-Match LAN HUD (`:feature-hud/LanCombatHudOverlay.kt`, `UniversalArCombatScreen.kt`):** Host-authoritative RED/BLUE scoreboard, timer, safe-zone badge, RTT, victory banner, chat/event feed, collapsible quick-comms strip (`ENEMY`, `ASSIST`, `AMMO`, `HEAL`, `FOLLOW`, `REVIVE`, `PING`), 15 Hz pose sync, and authoritative `HitReport` dispatch.
+- **Loopback Tests (`:core-network/src/test/`):** Expanded `LanProtocolTest` (3 tests) and added 4-player real TCP/UDP `LanMultiPlayerIntegrationTest` (2 tests).
+
+### Fixed
+- **Enemy Team-Chat Leak on Host:** Caught by `LanMultiPlayerIntegrationTest` — `LanHostServer.routeChatMessage` previously appended enemy `ChatScope.TEAM` messages to the host player's own chat log. Fixed by checking `hostTeam == msg.senderTeam` and synchronizing chat/event state updates.
+
+### Verified
+- All module test suites (18 test classes, **45 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`119,622,428` bytes).
+- Note: Physical multi-phone Hotspot, Wi-Fi router, Wi-Fi Direct, camera QR scan, and high-player scaling tests require attached hardware (0 ADB devices in this headless VM).
+
 ## [0.8.0-advanced-scope-system] — 2026-12-29 (Prompt 8)
 
 ### Added

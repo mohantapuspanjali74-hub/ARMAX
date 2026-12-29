@@ -518,11 +518,17 @@ private fun ArmaxAppShell(
                                 },
                                 catalogueCounts = catalogueCounts,
                             )
-                            is ArmaxRoute.LanLobby -> LanLobbyPlaceholderScreen(
-                                mode = route.mode,
+                            is ArmaxRoute.LanLobby -> com.promyth74.armax.feature.lobby.LanLobbyScreen(
+                                initialMode = route.mode,
+                                callsign = playerProfile.callsign,
+                                activeWeaponId = activeBuild.frameId,
                                 hasLanPermission = hasLanPermission,
                                 onRequestLanPermission = {
                                     lanPermissionLauncher.launch(ArmaxPermissionHelper.lanDiscoveryPermissions())
+                                },
+                                onEnterMatch = { mode ->
+                                    selectedMode = mode
+                                    openHudWithOptionalCamera()
                                 },
                                 onBack = { navigateBack() },
                             )

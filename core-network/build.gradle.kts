@@ -10,6 +10,8 @@ kotlin {
 dependencies {
     api(project(":core-common"))
     api(project(":core-game"))
+    api(libs.kotlinx.coroutines.core)
+    api(libs.kotlinx.serialization.json)
     api(libs.zxing.core)
     testImplementation(libs.junit)
 }

@@ -64,12 +64,12 @@
 
 | ID | Feature | Module(s) | Status | Verification / Notes |
 |---|---|---|---|---|
-| NET-01 | Offline QR Pairing payload encoder/decoder (`kotlinx.serialization` + ZXing core) | `:core-network` | `UNIT_TESTED` | `LanProtocolTest` passed |
-| NET-02 | Binary/compact UDP packet header & sequence drop logic (ENet-inspired) | `:core-network` | `UNIT_TESTED` | `LanProtocolTest` passed |
-| NET-03 | TCP `50741` reliable control server/client | `:core-network` | `PLANNED` | Phase 4 |
-| NET-04 | UDP `50742` 15–20 Hz state sync & `50743` subnet discovery | `:core-network` | `PLANNED` | Phase 4 |
-| NET-05 | Wi-Fi Direct (`WifiP2pManager`) group helper & Low-Latency lock | `:core-network` | `PLANNED` | Phase 4 |
-| NET-06 | Offline squad quick-callout pings | `:core-network`, `:feature-hud` | `PLANNED` | Phase 4 |
+| NET-01 | Offline QR Pairing codec (`ARMAX1:` w/ IP, port, session ID, protocol v1, ephemeral session token — zero private creds) + ZXing QR matrix renderer + CameraX Y-plane offline scanner | `:core-network`, `:feature-lobby` | `UNIT_TESTED` | `LanProtocolTest` passed (matrix generation + invalid IP/version rejection); on-device camera scan test pending hardware |
+| NET-02 | ENet-inspired binary UDP framing (`24B` w/ 8-byte HMAC-SHA256 tag), latest-sequence check, `LanSnapshotInterpolator` & `ClientPredictionBuffer` | `:core-network` | `UNIT_TESTED` | `LanProtocolTest` & `LanMultiPlayerIntegrationTest` passed (tamper/wrong-token rejection + wrap interpolation) |
+| NET-03 | Host-authoritative TCP `50741` reliable control server/client (`HostAuthoritativeEngine`: HP/damage/kills/loot/safe zone/timer/respawn/victory, never trusts client damage) + reconnect + deterministic host migration | `:core-network` | `UNIT_TESTED` | `LanMultiPlayerIntegrationTest` passed (4-player loopback: host + 3 clients, wrong-token reject, FF block, AWM headshot, loot, max-player cap, migration) |
+| NET-04 | UDP `50742` 20 Hz state sync & `50743` broadcast nearby room discovery (`LanDiscoveryScanner`) | `:core-network` | `UNIT_TESTED` | `LanMultiPlayerIntegrationTest` passed (UDP input + 20 Hz broadcast); physical hotspot/router multi-phone validation pending hardware |
+| NET-05 | Wi-Fi Direct (`WifiP2pManager`) helper (`WifiDirectController`) with graceful Hotspot/Wi-Fi fallback | `:feature-lobby` | `VERIFIED` | Compiled & packaged in `app-debug.apk` (dual-device P2P test pending OPPO F11 + iQOO Z10x) |
+| NET-06 | Offline squad quick callouts (Enemy spotted, Assist, Ammo, Heal, Follow, Revive, Ping) + isolated Team/All chat | `:core-network`, `:feature-lobby`, `:feature-hud` | `UNIT_TESTED` | `LanMultiPlayerIntegrationTest` verified team-only chat isolation (fixed host leak bug caught by test!) |
 
 ## 5. Audio, Haptics & Persistence
 
@@ -88,13 +88,13 @@
 |---|---|---|---|---|
 | UI-01 | Original ARMAX Tactical Dark + Crimson + Amber theme & procedural topo Canvas | `:core-theme` | `VERIFIED` | Active across Splash, Loading, Menu, Modes, Blaster, Profile & Settings |
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
-| UI-03 | `GameModesScreen` + `ProfileScreen` (callsign, XP, hardware diagnostics, log viewer) + `LanLobbyPlaceholderScreen` | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
+| UI-03 | `GameModesScreen` + `ProfileScreen` + full `LanLobbyScreen` (Hotspot/Wi-Fi/Wi-Fi Direct, Host/Join, Discovery, QR Display/Scanner, Manual IP, Player List, Ready/Team, Kick/Lock/Start, Chat/Callouts) | `:feature-lobby` | `VERIFIED` | Compiled & packaged in `app-debug.apk` (dual-device LAN QA pending physical hardware) |
 | UI-04 | Build Your Blaster 3D Workshop (360° orbit, zoom, pan, inspect/fire/reload anims, AR preview, 8 slots w/ compatibility-filtered optics, materials/colours/skins, SQLite CRUD, 8-stat Compare, `ARMAX-B1:` Share/Import) | `:feature-blaster` | `VERIFIED` | Compiled & packaged with all 23 weapon frames, 11 Kenney `.glb` bodies & 15 attachments (on-device touch/FPS QA pending) |
-| UI-05 | Live AR Combat HUD (`ScopeOverlayRenderer` for 11 scopes w/ skins/reticles, Tap/Hold/Hybrid ADS, variable zoom stepper, magnified pose skeleton/hitboxes, animated 3D first-person weapon, switch/reload/burst/RPM, pooled FX) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with all 30 weapon models, upgraded `camera_oes.frag` & MediaPipe `.task` |
+| UI-05 | Live AR Combat HUD (`ScopeOverlayRenderer` for 11 scopes, Tap/Hold/Hybrid ADS, variable zoom stepper, magnified pose hitboxes, 3D weapon, pooled FX, `LanCombatOverlay` scoreboard/timer/zone/comms strip) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with all 30 weapon models, `camera_oes.frag`, MediaPipe `.task` & live LAN overlay |
 | UI-06 | 7-tab Settings screen (Graphics/Adaptive, scrollable Controls w/ ADS mode, scope blur, reticle/skin/brightness & 10 per-scope sensitivity sliders, AR Mode + Pose controls, Audio, Haptics, Storage/Asset Catalogue + Meshy 9-step checklist, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
 | UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash & particles; AR safety dialog planned |
 | UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | Categorized SAF import + `AssetCatalogue` summary live in Settings → Storage |
 
 ---
 
-*Last updated: Prompt 8 (2026-12-29)*
+*Last updated: Prompt 9 (2026-12-29)*

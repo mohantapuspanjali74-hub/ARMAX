@@ -124,6 +124,15 @@ ARMAX/
 
 ---
 
+## Offline LAN Multiplayer (`0.9.0-offline-lan-multiplayer`)
+
+- **3 Offline Connection Modes:** Shared Mobile Hotspot, existing Wi-Fi router, and best-effort Android **Wi-Fi Direct** (`WifiP2pManager`) — zero internet, zero cloud matchmaking, zero signaling servers.
+- **Host-Authoritative TCP + UDP:** Reliable TCP `50741` control channel + compact ENet-inspired 20 Hz UDP `50742` state sync + UDP `50743` broadcast discovery, secured with ephemeral **HMAC-SHA256** session tags, sequence ordering, `LanSnapshotInterpolator`, `ClientPredictionBuffer`, reconnect tokens, and deterministic **host migration**. Host never trusts client-declared damage or kills.
+- **QR Pairing & Lobby UI:** Generate and scan `ARMAX1:` QR codes offline (ZXing `QRCodeWriter` + CameraX Y-plane `MultiFormatReader`, zero private credentials), configurable 2–8 player cap, Ready/Team/Kick/Lock/Start controls, Manual IP connect, and live player ping/status.
+- **Squad Comms:** Team/All chat plus quick callouts (`Enemy spotted`, `Need assist`, `Need ammo`, `Need heal`, `Follow me`, `Revive`, `Tactical ping`) integrated inside both the LAN Lobby and `LanCombatOverlay`.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

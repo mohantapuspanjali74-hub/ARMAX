@@ -25,6 +25,7 @@ dependencies {
     api(project(":core-tracking"))
     api(project(":core-render"))
     api(project(":core-audio"))
+    api(project(":core-network"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
 }
