@@ -10,8 +10,9 @@
 | Asset Pack | Creator / Source | License | Proof Location | Bundled in APK? |
 |---|---|---|---|---|
 | **Blaster Kit (1.0)** (19 GLB models, 19 Side PNG icons) | Kenney (`www.kenney.nl`) | **CC0 1.0 Universal (Public Domain)** | `assets/models/kenney_blaster_kit/License.txt` | Starter subset (`blasterA.glb`, `blasterE.glb`, `blasterK.glb`) in `app/src/main/assets/models/` |
-| **Ultimate Gun Pack** (55 OBJ/MTL weapons & accessories) | @Quaternius (`patreon.com/quaternius`) | **CC0 1.0 Universal (Public Domain)** | `assets/models/quaternius_accessories/License.txt` & `assets/models/quaternius_weapons/License.txt` | Library in `assets/models/`; selective runtime bundling planned Phase 1–3 |
-| **ARMAX GLSL Shaders** (`camera_oes`, `armax_lit`, `laser_beam`) | PRO.MYTH.74 (Original) | Project License (Original) | `shaders/` | Planned Phase 1 |
+| **Ultimate Gun Pack** (55 OBJ/MTL weapons & accessories) | @Quaternius (`patreon.com/quaternius`) | **CC0 1.0 Universal (Public Domain)** | `assets/models/quaternius_accessories/License.txt` & `assets/models/quaternius_weapons/License.txt` | Library in `assets/models/`; selective runtime bundling planned |
+| **MediaPipe `pose_landmarker_lite.task`** (float16, 5,777,746 bytes, SHA-256: `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`) | Google MediaPipe Models (`https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task`) | **Apache-2.0** | Downloaded 2026-12-29 from official Google MediaPipe bucket | **YES — bundled locally** in `app/src/main/assets/models/` (`noCompress += "task"`, 100% offline) |
+| **ARMAX GLSL Shaders** (`camera_oes`, `armax_lit`, `laser_beam`) | PRO.MYTH.74 (Original) | Project License (Original) | `shaders/` & `app/src/main/assets/shaders/` | **YES** |
 | **ARMAX Topographic Theme & UI Icons** | PRO.MYTH.74 (Original procedural Canvas) | Project License (Original) | `:core-theme` | Yes (Compose Vector/Canvas) |
 
 ---

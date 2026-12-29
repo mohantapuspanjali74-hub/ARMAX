@@ -49,8 +49,8 @@
 |---|---|---|---|---|
 | CAM-01 | CameraX zero-copy `SurfaceTexture` rear-camera preview (720p default cap, adaptive resolution) | `:core-camera`, `:core-render` | `VERIFIED` | `CameraXArmaxController` + `ArmaxCameraGlSurfaceView` compiled & packaged (device camera test pending hardware) |
 | CAM-02 | Dual stream (`Preview` + throttled async YUV `ImageAnalysis`), focus, exposure & torch controls | `:core-camera` | `UNIT_TESTED` | `FrameThrottleGate` & `CoordinateTransform` passed in `CameraMathTest` |
-| VIS-01 | Lightweight 2D screen-space CV (`ScreenSpaceLuminanceTracker`: brightness, contrast, motion saliency) | `:core-vision` | `UNIT_TESTED` | `ScreenSpaceVisionTest` passed; MediaPipe Pose `.task` planned next phase |
-| VIS-02 | Head/Torso/Limb hit polygon classifier & HSV team-color check | `:core-vision` | `PLANNED` | Phase 4 (AI Vision) |
+| VIS-01 | Offline MediaPipe `PoseLandmarker` (`pose_landmarker_lite.task` bundled, GPU→CPU fallback, 33 landmarks, smoothing, multi-person tracker) | `:core-vision`, `app/assets/` | `UNIT_TESTED` | Model verified in APK (`Stored`/uncompressed, 5.78 MB, `libmediapipe_tasks_vision_jni.so` packaged); `PoseCombatSystemTest` passed (device perf test pending) |
+| VIS-02 | Head/Torso/Limb hitboxes + HSV torso color heuristic + 9-step `CombatHitResolver` + `TeamHitPolicy` + `LocalMatchAuthority` | `:core-vision`, `:core-game` | `UNIT_TESTED` | `PoseCombatSystemTest` & `CombatTeamPolicyTest` passed (strictly `SCREEN_SPACE_2D`, never claims depth) |
 | TRK-01 | 3DoF `ImuTrackingProvider` (`TYPE_ROTATION_VECTOR` → `Accel+Mag` fallback → touch aim) + `HardwareCapabilityMonitor` | `:core-tracking` | `VERIFIED` | Compiled & wired into `UniversalArCombatScreen` |
 | TRK-02 | Separate **Universal AR** (2D/3DoF) vs **Optional ARCore** (6DoF/plane/anchor/depth) backends + `ArBackendResolver` auto-fallback | `:core-common`, `:core-tracking` | `UNIT_TESTED` | `ArBackendResolverTest` & `AngularTargetProjectorTest` passed |
 | RND-01 | Zero-copy OpenGL ES 3.0 `GL_TEXTURE_EXTERNAL_OES` camera background pass (`uZoom`, `uDimFactor`) | `:core-render`, `shaders/` | `VERIFIED` | `ArmaxCameraGlRenderer` compiled & packaged |
@@ -87,11 +87,11 @@
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-03 | `GameModesScreen` + `ProfileScreen` (callsign, XP, hardware diagnostics, log viewer) + `LanLobbyPlaceholderScreen` | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-04 | Build Your Blaster / Loadout screen | `:feature-blaster` | `VERIFIED` | Persists active build via DataStore |
-| UI-05 | Live AR Combat HUD (crosshair, weapon sway, hit markers, edge arrows, muzzle flash, target brackets, damage vignette, torch/EV/focus controls) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & wired; physical camera QA pending |
-| UI-06 | 7-tab Settings screen (Graphics/Auto/Adaptive, Controls, **AR Mode: AUTO/UNIVERSAL/ARCORE**, Audio, Haptics, Storage/SAF, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
+| UI-05 | Live AR Combat HUD (pose skeleton & hitboxes, crosshair, weapon sway, hit markers, edge arrows, muzzle flash, eliminations, torch/EV/focus) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with MediaPipe JNI & `.task` model |
+| UI-06 | 7-tab Settings screen (Graphics/Adaptive, Controls, AR Mode + **Pose Delegate/Team/Friendly Fire/Color Heuristic/Hitbox/Confidence**, Audio, Haptics, Storage/SAF, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
 | UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash; AR safety dialog planned |
 | UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | SAF document import foundation live in Settings → Storage |
 
 ---
 
-*Last updated: Prompt 3 (2026-12-29)*
+*Last updated: Prompt 4 (2026-12-29)*

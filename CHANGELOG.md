@@ -2,6 +2,21 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.4.0-markerless-pose-combat] — 2026-12-29 (Prompt 4)
+
+### Added
+- **Offline MediaPipe Model Bundled:** Downloaded and bundled official `pose_landmarker_lite.task` (float16, 5,777,746 bytes, Apache-2.0, SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`) directly in `app/src/main/assets/models/` with `androidResources { noCompress += "task" }` (zero runtime network downloads).
+- **MediaPipe Tasks Vision Integration (`0.10.32`):** `MediaPipePoseLandmarkerEngine` running `RunningMode.LIVE_STREAM` asynchronously with adaptive `numPoses` (`LOW=1`, `BALANCED=2`, `HIGH=3`) and automatic **GPU→CPU delegate fallback**.
+- **33-Landmark Pose, Smoothing & Multi-Person Tracking (`:core-vision`):** `PoseLandmarkIndex`, `PoseLandmarkSmoother` (EMA with jump-reset), `MultiPersonPoseTracker` (IoU matching, stable `trackId`, TTL expiry), and `BodyRegionEstimator` (Head circle, Shoulders/Hips, Torso polygon, optional Limbs, Bounding Box — strictly `SCREEN_SPACE_2D`).
+- **9-Step Hit Registration & Team Policy (`:core-game`, `:core-vision`):** `CombatHitResolver`, `HitboxConfig`, `TeamHitPolicy` (explicit team assignment primary; gated HSV torso color heuristic secondary — never raw RGB), `Friendly Fire ON/OFF`, and `LocalMatchAuthority` with headshots, crits, body/limb multipliers, friendly-fire blocking, and elimination notifications.
+- **HUD & Settings:** Live 33-landmark skeleton & Head/Torso/Limb hitbox overlay, elimination banner, delegate/ms telemetry, and DataStore-persisted controls (`AUTO/CPU/GPU`, `RED/BLUE/FREE`, Friendly Fire, HSV Heuristic, Hitbox Scale, Min Confidence, Pose Overlay).
+- **Unit Tests:** Added `CombatTeamPolicyTest` (`:core-game`) and `PoseCombatSystemTest` (`:core-vision`).
+- **Model Provenance Docs:** Updated `docs/ASSET_LICENSES.md` and `ASSET_LICENSES.md`.
+
+### Verified
+- All 7 unit test suites and `:app:assembleDebug` passed; verified `pose_landmarker_lite.task` and `libmediapipe_tasks_vision_jni.so` inside `app-debug.apk`.
+- Physical multi-person FPS/thermal/memory testing on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.3.0-camera-universal-ar] — 2026-12-29 (Prompt 3)
 
 ### Added

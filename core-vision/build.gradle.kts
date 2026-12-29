@@ -17,5 +17,6 @@ android {
 dependencies {
     api(project(":core-common"))
     api(project(":core-game"))
+    implementation(libs.mediapipe.tasks.vision)
     testImplementation(libs.junit)
 }

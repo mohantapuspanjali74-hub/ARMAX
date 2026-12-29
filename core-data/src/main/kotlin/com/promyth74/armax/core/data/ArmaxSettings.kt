@@ -10,6 +10,7 @@ import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.BlasterBuild
+import com.promyth74.armax.core.game.TeamSide
 import com.promyth74.armax.core.game.WeaponCatalog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,13 @@ data class ArmaxSettings(
     val reducedFlashEnabled: Boolean = false,
     val arMode: ArMode = ArMode.AUTO,
     val preferArCoreWhenAvailable: Boolean = true,
+    val playerTeam: TeamSide = TeamSide.RED,
+    val friendlyFireEnabled: Boolean = false,
+    val useColorTeamHeuristic: Boolean = false,
+    val hitboxScale: Float = 1.0f,
+    val poseMinConfidence: Float = 0.45f,
+    val showPoseOverlay: Boolean = true,
+    val poseDelegatePreference: String = "AUTO",
     val masterVolume: Float = 0.85f,
     val sfxVolume: Float = 0.90f,
     val musicVolume: Float = 0.45f,
@@ -68,6 +76,13 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val REDUCED_FLASH = booleanPreferencesKey("reduced_flash")
         val AR_MODE = stringPreferencesKey("ar_mode")
         val PREFER_ARCORE = booleanPreferencesKey("prefer_arcore")
+        val PLAYER_TEAM = stringPreferencesKey("player_team")
+        val FRIENDLY_FIRE = booleanPreferencesKey("friendly_fire")
+        val COLOR_HEURISTIC = booleanPreferencesKey("color_team_heuristic")
+        val HITBOX_SCALE = floatPreferencesKey("hitbox_scale")
+        val POSE_MIN_CONF = floatPreferencesKey("pose_min_confidence")
+        val SHOW_POSE_OVERLAY = booleanPreferencesKey("show_pose_overlay")
+        val POSE_DELEGATE = stringPreferencesKey("pose_delegate")
         val MASTER_VOL = floatPreferencesKey("master_volume")
         val SFX_VOL = floatPreferencesKey("sfx_volume")
         val MUSIC_VOL = floatPreferencesKey("music_volume")
@@ -85,6 +100,7 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
             val profileName = prefs[Keys.QUALITY_PROFILE]
             val presetName = prefs[Keys.HUD_PRESET]
             val arModeName = prefs[Keys.AR_MODE]
+            val teamName = prefs[Keys.PLAYER_TEAM]
             ArmaxSettings(
                 autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
                 qualityProfile = QualityProfile.entries.firstOrNull { it.name == profileName } ?: QualityProfile.BALANCED,
@@ -92,6 +108,13 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 reducedFlashEnabled = prefs[Keys.REDUCED_FLASH] ?: false,
                 arMode = ArMode.entries.firstOrNull { it.name == arModeName } ?: ArMode.AUTO,
                 preferArCoreWhenAvailable = prefs[Keys.PREFER_ARCORE] ?: true,
+                playerTeam = TeamSide.entries.firstOrNull { it.name == teamName } ?: TeamSide.RED,
+                friendlyFireEnabled = prefs[Keys.FRIENDLY_FIRE] ?: false,
+                useColorTeamHeuristic = prefs[Keys.COLOR_HEURISTIC] ?: false,
+                hitboxScale = prefs[Keys.HITBOX_SCALE] ?: 1.0f,
+                poseMinConfidence = prefs[Keys.POSE_MIN_CONF] ?: 0.45f,
+                showPoseOverlay = prefs[Keys.SHOW_POSE_OVERLAY] ?: true,
+                poseDelegatePreference = prefs[Keys.POSE_DELEGATE] ?: "AUTO",
                 masterVolume = prefs[Keys.MASTER_VOL] ?: 0.85f,
                 sfxVolume = prefs[Keys.SFX_VOL] ?: 0.90f,
                 musicVolume = prefs[Keys.MUSIC_VOL] ?: 0.45f,
@@ -116,6 +139,13 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.REDUCED_FLASH] = settings.reducedFlashEnabled
                 prefs[Keys.AR_MODE] = settings.arMode.name
                 prefs[Keys.PREFER_ARCORE] = settings.preferArCoreWhenAvailable
+                prefs[Keys.PLAYER_TEAM] = settings.playerTeam.name
+                prefs[Keys.FRIENDLY_FIRE] = settings.friendlyFireEnabled
+                prefs[Keys.COLOR_HEURISTIC] = settings.useColorTeamHeuristic
+                prefs[Keys.HITBOX_SCALE] = settings.hitboxScale.coerceIn(0.6f, 1.6f)
+                prefs[Keys.POSE_MIN_CONF] = settings.poseMinConfidence.coerceIn(0.25f, 0.85f)
+                prefs[Keys.SHOW_POSE_OVERLAY] = settings.showPoseOverlay
+                prefs[Keys.POSE_DELEGATE] = settings.poseDelegatePreference
                 prefs[Keys.MASTER_VOL] = settings.masterVolume.coerceIn(0f, 1f)
                 prefs[Keys.SFX_VOL] = settings.sfxVolume.coerceIn(0f, 1f)
                 prefs[Keys.MUSIC_VOL] = settings.musicVolume.coerceIn(0f, 1f)

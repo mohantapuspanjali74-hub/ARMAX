@@ -80,6 +80,13 @@ ARMAX/
 
 ---
 
+## Markerless Pose & Hit Registration (`0.4.0-markerless-pose-combat`)
+
+- **100% Offline MediaPipe Pose:** Bundles `pose_landmarker_lite.task` (float16, 5.78 MB, Apache-2.0) directly inside the APK (`noCompress += "task"`), with `RunningMode.LIVE_STREAM` and automatic GPU→CPU delegate fallback.
+- **33 Landmarks & Screen-Space Hitboxes:** Head/Torso/Limb region estimation, EMA smoothing, multi-person ID tracking, 9-step hit registration, explicit-first team policy + optional HSV torso heuristic (never raw RGB), friendly fire toggle, and elimination alerts. Strictly labeled `SCREEN_SPACE_2D` (never claims metric world depth).
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

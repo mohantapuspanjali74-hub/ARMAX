@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -55,7 +53,13 @@ import com.promyth74.armax.core.camera.CameraXArmaxController
 import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.game.CombatHitZone
+import com.promyth74.armax.core.game.EliminationNotification
+import com.promyth74.armax.core.game.HitboxConfig
+import com.promyth74.armax.core.game.LocalMatchAuthority
 import com.promyth74.armax.core.game.ScopeTier
+import com.promyth74.armax.core.game.TeamSide
+import com.promyth74.armax.core.game.WeaponStats
 import com.promyth74.armax.core.render.ArmaxCameraGlSurfaceView
 import com.promyth74.armax.core.theme.ArmaxColors
 import com.promyth74.armax.core.tracking.AngularTarget
@@ -63,6 +67,10 @@ import com.promyth74.armax.core.tracking.AngularTargetProjector
 import com.promyth74.armax.core.tracking.ArBackendManager
 import com.promyth74.armax.core.tracking.ImuTrackingProvider
 import com.promyth74.armax.core.tracking.PoseState
+import com.promyth74.armax.core.vision.CombatHitResolver
+import com.promyth74.armax.core.vision.InferenceDelegatePreference
+import com.promyth74.armax.core.vision.MediaPipePoseLandmarkerEngine
+import com.promyth74.armax.core.vision.PoseLandmarkIndex
 import com.promyth74.armax.core.vision.ScreenSpaceLuminanceTracker
 import com.promyth74.armax.core.vision.ScreenSpaceVisionFrame
 import kotlinx.coroutines.delay
@@ -70,21 +78,27 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class DamagePopup(val id: Long, val value: Int, val isCrit: Boolean, val createdAtMs: Long)
+private data class DamagePopup(val id: Long, val text: String, val color: Color, val createdAtMs: Long)
 
 /**
- * Full-screen Landscape CameraX + OpenGL ES 3.0 Universal AR Combat Screen.
- * Explicitly separates 2D/3DoF Universal AR from optional 6DoF ARCore world space.
+ * Full-screen Landscape CameraX + GLES 3.0 + Offline MediaPipe Pose Combat Screen.
+ * Explicitly labels pose detection as SCREEN_SPACE_2D estimation (never claims real-world metric depth).
  */
 @Composable
 fun UniversalArCombatScreen(
     weaponName: String,
-    damagePerShot: Int,
-    maxAmmo: Int,
+    weaponStats: WeaponStats,
     scopeTier: ScopeTier,
     arMode: ArMode,
     qualityProfile: QualityProfile,
     deviceProfile: DeviceProfile,
+    playerTeam: TeamSide,
+    friendlyFireEnabled: Boolean,
+    useColorTeamHeuristic: Boolean,
+    hitboxScale: Float,
+    poseMinConfidence: Float,
+    showPoseOverlay: Boolean,
+    poseDelegatePreference: String,
     reducedFlashEnabled: Boolean,
     hapticsEnabled: Boolean,
     onExit: () -> Unit,
@@ -96,31 +110,48 @@ fun UniversalArCombatScreen(
 
     val cameraController = remember { CameraXArmaxController(context) }
     val visionTracker = remember { ScreenSpaceLuminanceTracker() }
+    val poseEngine = remember { MediaPipePoseLandmarkerEngine(context) }
+    val hitResolver = remember { CombatHitResolver() }
+    val matchAuthority = remember { LocalMatchAuthority(maxHp = 100) }
     val imuProvider = remember { ImuTrackingProvider(context) }
     val backendManager = remember(deviceProfile) { ArBackendManager(deviceProfile, imuProvider) }
     val haptics = remember { ArmaxHapticsController(context) }
 
     val cameraState by cameraController.runtimeState.collectAsState()
+    val poseSnapshot by poseEngine.snapshot.collectAsState()
     val resolvedBackend = remember(arMode, deviceProfile) { backendManager.activate(arMode) }
+
+    val hitboxConfig = remember(hitboxScale, poseMinConfidence, useColorTeamHeuristic) {
+        HitboxConfig(
+            headRadiusScale = hitboxScale,
+            torsoPadding = 0.015f * hitboxScale,
+            limbRadius = 0.032f * hitboxScale,
+            minConfidence = poseMinConfidence,
+            includeLimbs = true,
+            useColorHeuristicFallback = useColorTeamHeuristic,
+        )
+    }
 
     var poseState by remember { mutableStateOf(PoseState(source = imuProvider.activeSource)) }
     var visionFrame by remember { mutableStateOf(ScreenSpaceVisionFrame()) }
-    var ammo by remember(maxAmmo) { mutableIntStateOf(maxAmmo) }
+    var ammo by remember(weaponStats.magCapacity) { mutableIntStateOf(weaponStats.magCapacity) }
     var score by remember { mutableIntStateOf(0) }
     var adsActive by remember { mutableStateOf(false) }
 
-    // Screen-space VFX state
+    // FX & Authority Feedback
     var muzzleFlashAlpha by remember { mutableFloatStateOf(0f) }
     var hitMarkerAlpha by remember { mutableFloatStateOf(0f) }
-    var hitMarkerIsCrit by remember { mutableStateOf(false) }
+    var hitMarkerColor by remember { mutableStateOf(Color.White) }
     var damageVignetteAlpha by remember { mutableFloatStateOf(0f) }
     var recoilKick by remember { mutableFloatStateOf(0f) }
     var focusRingNorm by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var focusRingAlpha by remember { mutableFloatStateOf(0f) }
     var popupCounter by remember { mutableLongStateOf(0L) }
     val damagePopups = remember { mutableStateListOf<DamagePopup>() }
+    var lastElimination by remember { mutableStateOf<EliminationNotification?>(null) }
+    var lastEliminationAtMs by remember { mutableLongStateOf(0L) }
 
-    // Camera-relative 2D/2.5D angular training targets (Universal AR)
+    // Angular fallback targets when no human is detected in the camera feed
     val targets = remember {
         mutableStateListOf(
             AngularTarget("d1", "DRONE-A", bearingDeg = 0f, elevationDeg = 3f, hp = 100, maxHp = 100),
@@ -131,28 +162,37 @@ fun UniversalArCombatScreen(
 
     var glViewRef by remember { mutableStateOf<ArmaxCameraGlSurfaceView?>(null) }
 
-    // Configure CameraX resolution cap from active adaptive profile
-    LaunchedEffect(qualityProfile) {
+    // Configure CameraX & start offline MediaPipe Pose Landmarker
+    LaunchedEffect(qualityProfile, poseDelegatePreference, hasCameraPermission) {
         cameraController.configure(CameraStreamConfig.fromQuality(qualityProfile))
+        if (hasCameraPermission) {
+            val delegatePref = InferenceDelegatePreference.entries.firstOrNull {
+                it.name == poseDelegatePreference
+            } ?: InferenceDelegatePreference.AUTO
+            poseEngine.start(qualityProfile, delegatePref, hitboxConfig)
+        }
     }
 
-    // Update GL shader zoom when toggling ADS
-    LaunchedEffect(adsActive, scopeTier, visionFrame.isLowLight) {
+    LaunchedEffect(hitboxConfig) {
+        poseEngine.updateHitboxConfig(hitboxConfig)
+    }
+
+    LaunchedEffect(adsActive, scopeTier) {
         glViewRef?.arRenderer?.scopeZoom = if (adsActive) scopeTier.zoomFactor.coerceAtLeast(1.25f) else 1.0f
         glViewRef?.arRenderer?.dimFactor = if (adsActive && scopeTier != ScopeTier.IRON) 0.92f else 1.0f
     }
 
-    // Lifecycle cleanup
     DisposableEffect(Unit) {
         onDispose {
             cameraController.release()
+            poseEngine.stop()
             backendManager.stop()
             glViewRef?.releaseRenderer()
             visionTracker.reset()
         }
     }
 
-    // 60 Hz animation & IMU polling loop (decoupled from CameraX analysis thread)
+    // 60 Hz UI animation & IMU loop
     LaunchedEffect(Unit) {
         while (true) {
             poseState = imuProvider.currentPose()
@@ -162,7 +202,10 @@ fun UniversalArCombatScreen(
             if (recoilKick > 0f) recoilKick = (recoilKick - 0.12f).coerceAtLeast(0f)
             if (focusRingAlpha > 0f) focusRingAlpha = (focusRingAlpha - 0.04f).coerceAtLeast(0f)
             val now = System.currentTimeMillis()
-            damagePopups.removeAll { now - it.createdAtMs > 700L }
+            damagePopups.removeAll { now - it.createdAtMs > 850L }
+            if (lastElimination != null && now - lastEliminationAtMs > 2200L) {
+                lastElimination = null
+            }
             delay(16L)
         }
     }
@@ -173,31 +216,74 @@ fun UniversalArCombatScreen(
         AngularTargetProjector.project(t, poseState.yawDeg, poseState.pitchDeg, effectiveFovH, effectiveFovV)
     }
 
+    fun emitPopup(text: String, color: Color) {
+        popupCounter += 1L
+        damagePopups.add(DamagePopup(popupCounter, text, color, System.currentTimeMillis()))
+    }
+
     fun fireShot() {
         if (ammo <= 0) return
         ammo -= 1
         muzzleFlashAlpha = if (reducedFlashEnabled) 0.35f else 0.9f
         recoilKick = 1.0f
         haptics.pulseFire(hapticsEnabled)
+        val now = System.currentTimeMillis()
 
-        val hit = projectedTargets.firstOrNull { AngularTargetProjector.isWithinHitReticle(it) }
-        if (hit != null) {
-            val isCrit = AngularTargetProjector.isWithinHitReticle(hit, radius = 0.045f)
-            val dmg = if (isCrit) (damagePerShot * 2) else damagePerShot
-            hitMarkerIsCrit = isCrit
+        // Priority 1: 9-step offline MediaPipe Pose hit registration against live humans
+        if (poseSnapshot.trackedPeople.isNotEmpty()) {
+            val hitEvent = hitResolver.resolveShot(
+                crosshairX = 0.5f,
+                crosshairY = 0.5f,
+                trackedPeople = poseSnapshot.trackedPeople,
+                weaponStats = weaponStats,
+                shooterId = "local",
+                shooterTeam = playerTeam,
+                friendlyFireEnabled = friendlyFireEnabled,
+                config = hitboxConfig,
+                nowMs = now,
+            )
+            if (hitEvent.hitZone != CombatHitZone.MISS) {
+                if (hitEvent.blockedByFriendlyFire) {
+                    hitMarkerColor = ArmaxColors.Cyan
+                    hitMarkerAlpha = 1.0f
+                    emitPopup("FRIENDLY BLOCKED", ArmaxColors.Cyan)
+                } else {
+                    val elim = matchAuthority.submitHit(hitEvent)
+                    hitMarkerColor = if (hitEvent.isCrit) ArmaxColors.Amber else Color.White
+                    hitMarkerAlpha = 1.0f
+                    haptics.pulseHit(hapticsEnabled, hitEvent.isCrit)
+                    score += if (hitEvent.isCrit) 150 else 75
+                    emitPopup(
+                        text = if (hitEvent.isCrit) "HEADSHOT ${hitEvent.damage}" else "${hitEvent.hitZone.label} ${hitEvent.damage}",
+                        color = hitMarkerColor,
+                    )
+                    if (elim != null) {
+                        lastElimination = elim
+                        lastEliminationAtMs = now
+                    }
+                }
+                return
+            }
+        }
+
+        // Priority 2: Angular camera-relative training drone fallback
+        val droneHit = projectedTargets.firstOrNull { AngularTargetProjector.isWithinHitReticle(it) }
+        if (droneHit != null) {
+            val isCrit = AngularTargetProjector.isWithinHitReticle(droneHit, radius = 0.045f)
+            val dmg = if (isCrit) (weaponStats.damage * 2) else weaponStats.damage
+            hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
             hitMarkerAlpha = 1.0f
             haptics.pulseHit(hapticsEnabled, isCrit)
             score += if (isCrit) 150 else 75
-            popupCounter += 1L
-            damagePopups.add(DamagePopup(popupCounter, dmg, isCrit, System.currentTimeMillis()))
-
-            val idx = targets.indexOfFirst { it.id == hit.target.id }
+            emitPopup(if (isCrit) "CRIT $dmg" else "$dmg", hitMarkerColor)
+            val idx = targets.indexOfFirst { it.id == droneHit.target.id }
             if (idx >= 0) {
                 val nextHp = targets[idx].hp - dmg
                 if (nextHp <= 0) {
-                    // Respawn target at a new camera-relative bearing angle
                     val newBearing = ((targets[idx].bearingDeg + 115f) % 360f) - 180f
                     targets[idx] = targets[idx].copy(bearingDeg = newBearing, hp = targets[idx].maxHp)
+                    lastElimination = EliminationNotification(idx + 1, TeamSide.NONE, if (isCrit) CombatHitZone.HEAD else CombatHitZone.TORSO, now, "DRONE ELIMINATED • +150")
+                    lastEliminationAtMs = now
                 } else {
                     targets[idx] = targets[idx].copy(hp = nextHp)
                 }
@@ -215,14 +301,11 @@ fun UniversalArCombatScreen(
                     val ny = (offset.y / size.height).coerceIn(0f, 1f)
                     focusRingNorm = nx to ny
                     focusRingAlpha = 1.0f
-                    if (hasCameraPermission) {
-                        cameraController.tapToFocus(nx, ny)
-                    }
+                    if (hasCameraPermission) cameraController.tapToFocus(nx, ny)
                 }
             }
             .pointerInput(Unit) {
                 detectDragGestures { _, dragAmount ->
-                    // Universal touch-aim fallback works alongside or without gyro/IMU.
                     imuProvider.applyTouchDelta(
                         deltaYawDeg = -dragAmount.x * 0.14f,
                         deltaPitchDeg = dragAmount.y * 0.10f,
@@ -230,7 +313,7 @@ fun UniversalArCombatScreen(
                 }
             },
     ) {
-        // 1) Zero-copy OpenGL ES 3.0 CameraX background pass (or tactical fallback backdrop)
+        // 1) Zero-copy OpenGL ES 3.0 CameraX background pass
         if (hasCameraPermission) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -239,15 +322,32 @@ fun UniversalArCombatScreen(
                         cameraController.bindToSurfaceTexture(
                             lifecycleOwner = lifecycleOwner,
                             surfaceTexture = surfaceTexture,
-                        ) { proxy, _ ->
-                            val plane = proxy.planes.firstOrNull() ?: return@bindToSurfaceTexture
+                        ) { proxy, rotDeg ->
+                            val yPlane = proxy.planes.getOrNull(0) ?: return@bindToSurfaceTexture
                             visionFrame = visionTracker.analyzeYPlane(
-                                yPlane = plane.buffer,
+                                yPlane = yPlane.buffer,
                                 width = proxy.width,
                                 height = proxy.height,
-                                rowStride = plane.rowStride,
-                                pixelStride = plane.pixelStride,
+                                rowStride = yPlane.rowStride,
+                                pixelStride = yPlane.pixelStride,
                             )
+                            val uPlane = proxy.planes.getOrNull(1)
+                            val vPlane = proxy.planes.getOrNull(2)
+                            if (uPlane != null && vPlane != null) {
+                                val bmp = MediaPipePoseLandmarkerEngine.yuvPlanesToBitmap(
+                                    yBuf = yPlane.buffer,
+                                    uBuf = uPlane.buffer,
+                                    vBuf = vPlane.buffer,
+                                    width = proxy.width,
+                                    height = proxy.height,
+                                    yRowStride = yPlane.rowStride,
+                                    uvRowStride = uPlane.rowStride,
+                                    uvPixelStride = uPlane.pixelStride,
+                                    rotationDegrees = rotDeg,
+                                    downsample = if (qualityProfile == QualityProfile.LOW) 2 else 2,
+                                )
+                                poseEngine.processAsync(bmp)
+                            }
                         }
                     }.also { glViewRef = it }
                 },
@@ -268,66 +368,107 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 2) Full-screen AR Overlay Canvas: Targets, Edge Arrows, Crosshair, Weapon Silhouette, Muzzle Flash, FX
+        // 2) Full-screen AR Overlay Canvas: Pose Skeleton/Hitboxes + Angular Targets + Crosshair + FX
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             val c = center
 
-            // Saliency hint reticle (2D screen-space CV)
-            if (hasCameraPermission && visionFrame.peakSaliencyScore > 0.22f) {
-                val sx = visionFrame.peakSaliencyNormX * w
-                val sy = visionFrame.peakSaliencyNormY * h
-                drawCircle(
-                    color = ArmaxColors.Cyan.copy(alpha = 0.32f),
-                    radius = 24f,
-                    center = Offset(sx, sy),
-                    style = Stroke(width = 2f),
-                )
-            }
+            // Live 33-landmark Pose Skeleton & Head/Torso/Limb Hitboxes (SCREEN_SPACE_2D)
+            if (showPoseOverlay) {
+                poseSnapshot.trackedPeople.forEach { person ->
+                    val r = person.regions
+                    val teamColor = when {
+                        person.explicitTeam == TeamSide.BLUE || (person.explicitTeam == TeamSide.NONE && person.hsvTeamHint == TeamSide.BLUE) -> ArmaxColors.Cyan
+                        person.explicitTeam == TeamSide.RED || (person.explicitTeam == TeamSide.NONE && person.hsvTeamHint == TeamSide.RED) -> ArmaxColors.Crimson
+                        else -> ArmaxColors.Amber
+                    }
 
-            // Projected angular targets + off-screen directional edge arrows
-            projectedTargets.forEach { proj ->
-                val tx = proj.screenX * w
-                val ty = proj.screenY * h
-                if (proj.isVisible) {
-                    val locked = AngularTargetProjector.isWithinHitReticle(proj)
-                    val boxColor = if (locked) ArmaxColors.Amber else ArmaxColors.Crimson
-                    val half = if (locked) 34f else 28f
+                    // Bounding box
                     drawRect(
-                        color = boxColor.copy(alpha = 0.14f),
-                        topLeft = Offset(tx - half, ty - half),
-                        size = Size(half * 2f, half * 2f),
+                        color = teamColor.copy(alpha = 0.45f),
+                        topLeft = Offset(r.boundingBox.left * w, r.boundingBox.top * h),
+                        size = Size(r.boundingBox.width * w, r.boundingBox.height * h),
+                        style = Stroke(width = 2f),
                     )
-                    drawRect(
-                        color = boxColor,
-                        topLeft = Offset(tx - half, ty - half),
-                        size = Size(half * 2f, half * 2f),
-                        style = Stroke(width = if (locked) 3f else 2f),
-                    )
-                    // HP bar above bracket
-                    val hpFrac = (proj.target.hp.toFloat() / proj.target.maxHp.toFloat()).coerceIn(0f, 1f)
-                    drawRect(Color.Black.copy(alpha = 0.65f), Offset(tx - half, ty - half - 10f), Size(half * 2f, 5f))
-                    drawRect(ArmaxColors.Cyan, Offset(tx - half, ty - half - 10f), Size(half * 2f * hpFrac, 5f))
-                } else {
-                    // Directional edge chevron arrow
-                    val radius = (minOf(w, h) * 0.42f)
-                    val ax = c.x + cos(proj.edgeArrowAngleRad.toDouble()).toFloat() * radius
-                    val ay = c.y + sin(proj.edgeArrowAngleRad.toDouble()).toFloat() * radius
-                    val deg = (proj.edgeArrowAngleRad * 180f / PI.toFloat()) + 90f
-                    rotate(degrees = deg, pivot = Offset(ax, ay)) {
-                        val arrow = Path().apply {
-                            moveTo(ax, ay - 14f)
-                            lineTo(ax - 10f, ay + 8f)
-                            lineTo(ax + 10f, ay + 8f)
+
+                    // Torso polygon
+                    if (r.torsoPolygon.size >= 3) {
+                        val poly = Path().apply {
+                            moveTo(r.torsoPolygon[0].x * w, r.torsoPolygon[0].y * h)
+                            for (i in 1 until r.torsoPolygon.size) {
+                                lineTo(r.torsoPolygon[i].x * w, r.torsoPolygon[i].y * h)
+                            }
                             close()
                         }
-                        drawPath(arrow, ArmaxColors.Crimson.copy(alpha = 0.9f))
+                        drawPath(poly, teamColor.copy(alpha = 0.16f))
+                        drawPath(poly, teamColor.copy(alpha = 0.85f), style = Stroke(width = 2.5f))
+                    }
+
+                    // Skeleton edges
+                    PoseLandmarkIndex.SKELETON_EDGES.forEach { (a, b) ->
+                        val la = person.landmarks.getOrNull(a) ?: return@forEach
+                        val lb = person.landmarks.getOrNull(b) ?: return@forEach
+                        if (la.confidence >= poseMinConfidence && lb.confidence >= poseMinConfidence) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.7f),
+                                start = Offset(la.x * w, la.y * h),
+                                end = Offset(lb.x * w, lb.y * h),
+                                strokeWidth = 2f,
+                            )
+                        }
+                    }
+
+                    // Head hitbox circle
+                    r.head?.let { head ->
+                        drawCircle(
+                            color = ArmaxColors.Amber.copy(alpha = 0.22f),
+                            radius = head.radius * w,
+                            center = Offset(head.centerX * w, head.centerY * h),
+                        )
+                        drawCircle(
+                            color = ArmaxColors.Amber,
+                            radius = head.radius * w,
+                            center = Offset(head.centerX * w, head.centerY * h),
+                            style = Stroke(width = 2.5f),
+                        )
                     }
                 }
             }
 
-            // Camera-relative procedural blaster silhouette (sway + recoil + ADS slide)
+            // Projected angular training targets when no human tracked
+            if (poseSnapshot.trackedPeople.isEmpty()) {
+                projectedTargets.forEach { proj ->
+                    val tx = proj.screenX * w
+                    val ty = proj.screenY * h
+                    if (proj.isVisible) {
+                        val locked = AngularTargetProjector.isWithinHitReticle(proj)
+                        val boxColor = if (locked) ArmaxColors.Amber else ArmaxColors.Crimson
+                        val half = if (locked) 34f else 28f
+                        drawRect(boxColor.copy(alpha = 0.14f), Offset(tx - half, ty - half), Size(half * 2f, half * 2f))
+                        drawRect(boxColor, Offset(tx - half, ty - half), Size(half * 2f, half * 2f), style = Stroke(if (locked) 3f else 2f))
+                        val hpFrac = (proj.target.hp.toFloat() / proj.target.maxHp.toFloat()).coerceIn(0f, 1f)
+                        drawRect(Color.Black.copy(alpha = 0.65f), Offset(tx - half, ty - half - 10f), Size(half * 2f, 5f))
+                        drawRect(ArmaxColors.Cyan, Offset(tx - half, ty - half - 10f), Size(half * 2f * hpFrac, 5f))
+                    } else {
+                        val radius = minOf(w, h) * 0.42f
+                        val ax = c.x + cos(proj.edgeArrowAngleRad.toDouble()).toFloat() * radius
+                        val ay = c.y + sin(proj.edgeArrowAngleRad.toDouble()).toFloat() * radius
+                        val deg = (proj.edgeArrowAngleRad * 180f / PI.toFloat()) + 90f
+                        rotate(degrees = deg, pivot = Offset(ax, ay)) {
+                            val arrow = Path().apply {
+                                moveTo(ax, ay - 14f)
+                                lineTo(ax - 10f, ay + 8f)
+                                lineTo(ax + 10f, ay + 8f)
+                                close()
+                            }
+                            drawPath(arrow, ArmaxColors.Crimson.copy(alpha = 0.9f))
+                        }
+                    }
+                }
+            }
+
+            // Camera-relative procedural blaster silhouette
             val swayX = (-poseState.rollDeg * 1.4f).coerceIn(-28f, 28f)
             val swayY = (recoilKick * 28f) + (poseState.pitchDeg * 0.4f).coerceIn(-18f, 18f)
             val baseX = if (adsActive) w * 0.5f + swayX * 0.3f else w * 0.70f + swayX
@@ -340,20 +481,15 @@ fun UniversalArCombatScreen(
                 close()
             }
             drawPath(gunBody, Color(0xFF1A1E26).copy(alpha = if (adsActive) 0.55f else 0.92f))
-            drawPath(gunBody, ArmaxColors.SurfaceBorder, style = Stroke(width = 2f))
-            // Accent rail
+            drawPath(gunBody, ArmaxColors.SurfaceBorder, style = Stroke(2f))
             drawLine(ArmaxColors.Cyan.copy(alpha = 0.8f), Offset(baseX - 4f, baseY - 36f), Offset(baseX - 4f, baseY + 30f), 4f)
 
-            // Muzzle flash (respects Reduced Flash setting)
+            // Muzzle flash
             if (muzzleFlashAlpha > 0f) {
                 val muzzleCenter = Offset(baseX, baseY - 46f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = muzzleFlashAlpha),
-                            ArmaxColors.Amber.copy(alpha = muzzleFlashAlpha * 0.7f),
-                            Color.Transparent,
-                        ),
+                        colors = listOf(Color.White.copy(alpha = muzzleFlashAlpha), ArmaxColors.Amber.copy(alpha = muzzleFlashAlpha * 0.7f), Color.Transparent),
                         center = muzzleCenter,
                         radius = 75f,
                     ),
@@ -372,32 +508,22 @@ fun UniversalArCombatScreen(
             drawLine(crossColor, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), 3f)
             drawCircle(ArmaxColors.Crimson, radius = 3f, center = c)
             if (adsActive && scopeTier != ScopeTier.IRON) {
-                drawCircle(crossColor.copy(alpha = 0.55f), radius = size.minDimension * 0.34f, center = c, style = Stroke(width = 3f))
+                drawCircle(crossColor.copy(alpha = 0.55f), radius = size.minDimension * 0.34f, center = c, style = Stroke(3f))
             }
 
             // Hit marker X
             if (hitMarkerAlpha > 0f) {
-                val hmCol = (if (hitMarkerIsCrit) ArmaxColors.Amber else Color.White).copy(alpha = hitMarkerAlpha)
-                val inner = 10f
-                val outer = 24f
-                drawLine(hmCol, Offset(c.x - outer, c.y - outer), Offset(c.x - inner, c.y - inner), 4f)
-                drawLine(hmCol, Offset(c.x + outer, c.y - outer), Offset(c.x + inner, c.y - inner), 4f)
-                drawLine(hmCol, Offset(c.x - outer, c.y + outer), Offset(c.x - inner, c.y + inner), 4f)
-                drawLine(hmCol, Offset(c.x + outer, c.y + outer), Offset(c.x + inner, c.y + inner), 4f)
+                val hmCol = hitMarkerColor.copy(alpha = hitMarkerAlpha)
+                drawLine(hmCol, Offset(c.x - 24f, c.y - 24f), Offset(c.x - 10f, c.y - 10f), 4f)
+                drawLine(hmCol, Offset(c.x + 24f, c.y - 24f), Offset(c.x + 10f, c.y - 10f), 4f)
+                drawLine(hmCol, Offset(c.x - 24f, c.y + 24f), Offset(c.x - 10f, c.y + 10f), 4f)
+                drawLine(hmCol, Offset(c.x + 24f, c.y + 24f), Offset(c.x + 10f, c.y + 10f), 4f)
             }
 
-            // Tap-to-focus ring
-            val focusPt = focusRingNorm
-            if (focusPt != null && focusRingAlpha > 0f) {
-                drawCircle(
-                    color = ArmaxColors.Amber.copy(alpha = focusRingAlpha),
-                    radius = 30f,
-                    center = Offset(focusPt.first * w, focusPt.second * h),
-                    style = Stroke(width = 2.5f),
-                )
+            // Focus ring & damage vignette
+            focusRingNorm?.takeIf { focusRingAlpha > 0f }?.let { pt ->
+                drawCircle(ArmaxColors.Amber.copy(alpha = focusRingAlpha), radius = 30f, center = Offset(pt.first * w, pt.second * h), style = Stroke(2.5f))
             }
-
-            // Damage indicator edge vignette pulse
             if (damageVignetteAlpha > 0f) {
                 drawRect(
                     brush = Brush.radialGradient(
@@ -409,20 +535,35 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 3) Floating damage popup badges
+        // 3) Popups & Elimination Banner
         damagePopups.lastOrNull()?.let { pop ->
             Text(
-                text = if (pop.isCrit) "CRIT ${pop.value}" else "${pop.value}",
-                color = if (pop.isCrit) ArmaxColors.Amber else Color.White,
-                fontSize = if (pop.isCrit) 16.sp else 13.sp,
+                text = pop.text,
+                color = pop.color,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Black,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(bottom = 86.dp),
             )
         }
+        lastElimination?.let { elim ->
+            Text(
+                text = elim.message,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.4.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 54.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ArmaxColors.Crimson.copy(alpha = 0.92f))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
 
-        // 4) Top AR Telemetry & Controls Bar
+        // 4) Top Telemetry & Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -430,54 +571,37 @@ fun UniversalArCombatScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HudBadge(
-                        text = "${resolvedBackend.capabilities.backendName.uppercase()} • ${resolvedBackend.capabilities.trackingSpace.badge}",
-                        color = if (resolvedBackend.capabilities.trackingSpace.isMetricWorldSpace) ArmaxColors.Cyan else ArmaxColors.Amber,
-                    )
-                    HudBadge(
-                        text = "SCORE $score",
-                        color = ArmaxColors.TextPrimary,
-                    )
-                }
-                if (resolvedBackend.fellBackToUniversal) {
-                    Text(resolvedBackend.reason, color = ArmaxColors.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
-                if (!hasCameraPermission) {
-                    Text("Camera permission denied — running tactical fallback grid (drag to aim).", color = ArmaxColors.Crimson, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                } else if (visionFrame.isLowLight) {
-                    Text("Low light detected — toggle TORCH or adjust exposure (+).", color = ArmaxColors.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HudBadge("${resolvedBackend.capabilities.backendName.uppercase()} • ${resolvedBackend.capabilities.trackingSpace.badge}", ArmaxColors.Amber)
+                    HudBadge("POSE ${poseSnapshot.status.label} (${poseSnapshot.inferenceTimeMs}ms)", ArmaxColors.Cyan)
+                    HudBadge("SCORE $score • T-${playerTeam.label}", ArmaxColors.TextPrimary)
                 }
                 Text(
-                    text = "${poseState.source.label}  •  Yaw ${poseState.yawDeg.toInt()}° Pitch ${poseState.pitchDeg.toInt()}°  •  CV ${"%.0f".format(cameraState.processedFps)} FPS",
+                    text = "Tracked=${poseSnapshot.trackedPeople.size} • 2D screen-space estimate (not metric depth) • FF=${if (friendlyFireEnabled) "ON" else "OFF"} • CV ${"%.0f".format(cameraState.processedFps)} FPS",
                     color = ArmaxColors.TextSecondary,
                     fontSize = 9.sp,
                 )
+                if (!hasCameraPermission) {
+                    Text("Camera permission denied — fallback arena active (drag to aim).", color = ArmaxColors.Crimson, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (cameraState.hasTorch) {
-                    HudControlPill(
-                        text = if (cameraState.torchEnabled) "TORCH ON" else "TORCH",
-                        active = cameraState.torchEnabled,
-                        onClick = { cameraController.setTorchEnabled(!cameraState.torchEnabled) },
-                    )
+                    HudControlPill(if (cameraState.torchEnabled) "TORCH ON" else "TORCH", cameraState.torchEnabled) {
+                        cameraController.setTorchEnabled(!cameraState.torchEnabled)
+                    }
                 }
                 if (cameraState.supportsExposureCompensation) {
-                    HudControlPill(text = "EV-", active = false, onClick = { cameraController.setExposureDelta(-1) })
-                    HudControlPill(text = "EV+", active = false, onClick = { cameraController.setExposureDelta(+1) })
+                    HudControlPill("EV-", false) { cameraController.setExposureDelta(-1) }
+                    HudControlPill("EV+", false) { cameraController.setExposureDelta(+1) }
                 }
-                HudControlPill(
-                    text = "TEST HIT FX",
-                    active = false,
-                    onClick = { damageVignetteAlpha = 0.85f },
-                )
-                HudControlPill(text = "EXIT", active = false, onClick = onExit)
+                HudControlPill("EXIT", false, onExit)
             }
         }
 
-        // 5) Bottom-Left Vitals & Weapon Status
+        // 5) Bottom-Left Vitals & Weapon Info
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -487,9 +611,8 @@ fun UniversalArCombatScreen(
                 .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text("HP 100  •  ARMOR 50", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
-            Text("$weaponName  •  ${scopeTier.label} (${scopeTier.zoomFactor}x)", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
-            Text("Drag screen to aim (fallback) • Tap to focus", color = ArmaxColors.TextMuted, fontSize = 9.sp)
+            Text("HP 100  •  ARMOR 50  •  ELIM ${matchAuthority.totalEliminations}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            Text("$weaponName • ${scopeTier.label} (${scopeTier.zoomFactor}x) • DMG ${weaponStats.damage}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
         }
 
         // 6) Bottom-Right Fire / ADS / Reload
@@ -500,8 +623,8 @@ fun UniversalArCombatScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HudControlPill(text = "RELOAD", active = ammo == 0, onClick = { ammo = maxAmmo })
-            HudControlPill(text = if (adsActive) "ADS ON" else "ADS", active = adsActive, onClick = { adsActive = !adsActive })
+            HudControlPill("RELOAD", ammo == 0) { ammo = weaponStats.magCapacity }
+            HudControlPill(if (adsActive) "ADS ON" else "ADS", adsActive) { adsActive = !adsActive }
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -513,7 +636,7 @@ fun UniversalArCombatScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("FIRE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                    Text("$ammo/$maxAmmo", color = Color.White.copy(alpha = 0.92f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("$ammo/${weaponStats.magCapacity}", color = Color.White.copy(alpha = 0.92f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -525,14 +648,14 @@ private fun HudBadge(text: String, color: Color) {
     Text(
         text = text,
         color = color,
-        fontSize = 10.sp,
+        fontSize = 9.sp,
         fontWeight = FontWeight.Black,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.6.sp,
         modifier = Modifier
             .clip(RoundedCornerShape(3.dp))
             .background(ArmaxColors.Carbon.copy(alpha = 0.86f))
             .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 7.dp, vertical = 3.dp),
     )
 }
 

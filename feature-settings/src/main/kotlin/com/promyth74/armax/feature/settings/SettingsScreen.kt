@@ -232,6 +232,58 @@ fun SettingsScreen(
                         color = ArmaxColors.TextMuted,
                         fontSize = 10.sp,
                     )
+                    Text("POSE DELEGATE & TEAM RULES", color = ArmaxColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("AUTO", "CPU", "GPU").forEach { d ->
+                            val on = settings.poseDelegatePreference == d
+                            Text(
+                                text = d,
+                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) ArmaxColors.Cyan else ArmaxColors.SurfaceElevated)
+                                    .clickable { onUpdateSettings(settings.copy(poseDelegatePreference = d)) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                        com.promyth74.armax.core.game.TeamSide.entries.forEach { t ->
+                            val on = settings.playerTeam == t
+                            Text(
+                                text = "TEAM ${t.label}",
+                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable { onUpdateSettings(settings.copy(playerTeam = t)) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    ToggleRow(
+                        title = "FRIENDLY FIRE",
+                        subtitle = "When OFF, hits on explicit or HSV-matched teammates are blocked.",
+                        checked = settings.friendlyFireEnabled,
+                    ) { onUpdateSettings(settings.copy(friendlyFireEnabled = it)) }
+                    ToggleRow(
+                        title = "HSV COLOR TEAM HEURISTIC (SECONDARY)",
+                        subtitle = "Optional fallback when explicit team is unassigned (never raw RGB).",
+                        checked = settings.useColorTeamHeuristic,
+                    ) { onUpdateSettings(settings.copy(useColorTeamHeuristic = it)) }
+                    ToggleRow(
+                        title = "POSE SKELETON & HITBOX OVERLAY",
+                        subtitle = "Shows 33 landmarks, head/torso/limb hitboxes (2D screen-space estimate).",
+                        checked = settings.showPoseOverlay,
+                    ) { onUpdateSettings(settings.copy(showPoseOverlay = it)) }
+                    SliderRow("HITBOX SCALE", settings.hitboxScale) {
+                        onUpdateSettings(settings.copy(hitboxScale = it.coerceIn(0.6f, 1.5f)))
+                    }
+                    SliderRow("POSE CONFIDENCE THRESHOLD", settings.poseMinConfidence) {
+                        onUpdateSettings(settings.copy(poseMinConfidence = it.coerceIn(0.25f, 0.85f)))
+                    }
                 }
                 SettingsTab.AUDIO -> {
                     SliderRow("MASTER VOLUME", settings.masterVolume) { onUpdateSettings(settings.copy(masterVolume = it)) }
