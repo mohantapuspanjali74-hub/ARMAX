@@ -187,13 +187,51 @@ fun SettingsScreen(
                     Text("HUD Preset: ${settings.hudPreset.label} (Full drag/scale editor scheduled for Phase 3)", color = ArmaxColors.Cyan, fontSize = 11.sp)
                 }
                 SettingsTab.AR_TRACKING -> {
-                    ToggleRow(
-                        title = "USE ARCORE WHEN AVAILABLE",
-                        subtitle = "Strictly optional. Falls back to 3DoF Rotation Vector / Accel+Mag / Touch.",
-                        checked = settings.preferArCoreWhenAvailable,
-                    ) { onUpdateSettings(settings.copy(preferArCoreWhenAvailable = it)) }
-                    Text("Detected Tracking: ${deviceProfile.preferredTrackingSource().label}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("ARCore Present: ${deviceProfile.arCoreAvailable} • Gyro: ${deviceProfile.hasGyroscope} • RotVec: ${deviceProfile.hasRotationVector}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                    Text("AR BACKEND MODE", color = ArmaxColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.promyth74.armax.core.common.ArMode.entries.forEach { mode ->
+                            val active = settings.arMode == mode
+                            Text(
+                                text = mode.label,
+                                color = if (active) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (active) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable {
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                arMode = mode,
+                                                preferArCoreWhenAvailable = mode != com.promyth74.armax.core.common.ArMode.UNIVERSAL_AR,
+                                            ),
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    val previewResolved = com.promyth74.armax.core.common.ArBackendResolver.resolve(
+                        requested = settings.arMode,
+                        device = deviceProfile,
+                        arCoreRuntimeReady = false,
+                    )
+                    Text(
+                        text = "Active: ${previewResolved.capabilities.backendName} • Space: ${previewResolved.capabilities.trackingSpace.badge}",
+                        color = ArmaxColors.Cyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${previewResolved.reason} Planes=${previewResolved.capabilities.supportsPlaneDetection}, Depth=${previewResolved.capabilities.supportsDepthApi}",
+                        color = ArmaxColors.TextSecondary,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        text = "Sensors: Gyro=${deviceProfile.hasGyroscope}, RotVec=${deviceProfile.hasRotationVector}, Accel=${deviceProfile.hasAccelerometer}, Mag=${deviceProfile.hasMagnetometer}",
+                        color = ArmaxColors.TextMuted,
+                        fontSize = 10.sp,
+                    )
                 }
                 SettingsTab.AUDIO -> {
                     SliderRow("MASTER VOLUME", settings.masterVolume) { onUpdateSettings(settings.copy(masterVolume = it)) }

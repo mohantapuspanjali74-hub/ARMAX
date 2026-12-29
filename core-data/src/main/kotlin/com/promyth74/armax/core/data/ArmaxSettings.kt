@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.BlasterBuild
@@ -29,6 +30,7 @@ data class ArmaxSettings(
     val qualityProfile: QualityProfile = QualityProfile.BALANCED,
     val thermalGuardEnabled: Boolean = true,
     val reducedFlashEnabled: Boolean = false,
+    val arMode: ArMode = ArMode.AUTO,
     val preferArCoreWhenAvailable: Boolean = true,
     val masterVolume: Float = 0.85f,
     val sfxVolume: Float = 0.90f,
@@ -64,6 +66,7 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val QUALITY_PROFILE = stringPreferencesKey("quality_profile")
         val THERMAL_GUARD = booleanPreferencesKey("thermal_guard")
         val REDUCED_FLASH = booleanPreferencesKey("reduced_flash")
+        val AR_MODE = stringPreferencesKey("ar_mode")
         val PREFER_ARCORE = booleanPreferencesKey("prefer_arcore")
         val MASTER_VOL = floatPreferencesKey("master_volume")
         val SFX_VOL = floatPreferencesKey("sfx_volume")
@@ -81,11 +84,13 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         context.armaxDataStore.data.map { prefs ->
             val profileName = prefs[Keys.QUALITY_PROFILE]
             val presetName = prefs[Keys.HUD_PRESET]
+            val arModeName = prefs[Keys.AR_MODE]
             ArmaxSettings(
                 autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
                 qualityProfile = QualityProfile.entries.firstOrNull { it.name == profileName } ?: QualityProfile.BALANCED,
                 thermalGuardEnabled = prefs[Keys.THERMAL_GUARD] ?: true,
                 reducedFlashEnabled = prefs[Keys.REDUCED_FLASH] ?: false,
+                arMode = ArMode.entries.firstOrNull { it.name == arModeName } ?: ArMode.AUTO,
                 preferArCoreWhenAvailable = prefs[Keys.PREFER_ARCORE] ?: true,
                 masterVolume = prefs[Keys.MASTER_VOL] ?: 0.85f,
                 sfxVolume = prefs[Keys.SFX_VOL] ?: 0.90f,
@@ -109,6 +114,7 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.QUALITY_PROFILE] = settings.qualityProfile.name
                 prefs[Keys.THERMAL_GUARD] = settings.thermalGuardEnabled
                 prefs[Keys.REDUCED_FLASH] = settings.reducedFlashEnabled
+                prefs[Keys.AR_MODE] = settings.arMode.name
                 prefs[Keys.PREFER_ARCORE] = settings.preferArCoreWhenAvailable
                 prefs[Keys.MASTER_VOL] = settings.masterVolume.coerceIn(0f, 1f)
                 prefs[Keys.SFX_VOL] = settings.sfxVolume.coerceIn(0f, 1f)

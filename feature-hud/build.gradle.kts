@@ -20,4 +20,11 @@ dependencies {
     api(project(":core-common"))
     api(project(":core-game"))
     api(project(":core-theme"))
+    api(project(":core-camera"))
+    api(project(":core-vision"))
+    api(project(":core-tracking"))
+    api(project(":core-render"))
+    api(project(":core-audio"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 }

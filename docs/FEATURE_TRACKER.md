@@ -47,15 +47,15 @@
 
 | ID | Feature | Module(s) | Status | Verification / Notes |
 |---|---|---|---|---|
-| CAM-01 | CameraX zero-copy `SurfaceTexture` provider contract | `:core-camera` | `SCAFFOLDED` | Interface + `ArmaxPermissionHelper` ready; live bind next milestone |
-| CAM-02 | Dual stream (`Preview` + downscaled `ImageAnalysis` for AI) | `:core-camera` | `PLANNED` | Next milestone |
-| VIS-01 | MediaPipe `PoseLandmarker` offline wrapper (GPU→CPU fallback) | `:core-vision` | `SCAFFOLDED` | Contract + hit-zone mapper; `.task` bundle Phase 2 |
-| VIS-02 | Head/Torso/Limb hit polygon classifier & HSV team-color check | `:core-vision` | `PLANNED` | Phase 2 |
-| TRK-01 | 3DoF `SensorTrackingProvider` + live `HardwareCapabilityMonitor` (RAM, thermal, GPU, Camera2, sensors) | `:core-tracking` | `VERIFIED` | Compiled & wired in `MainActivity` lifecycle; live IMU aim next |
-| TRK-02 | Optional `ArCoreTrackingProvider` (6DoF + Depth, never mandatory) | `:core-tracking` | `SCAFFOLDED` | Safe optional package check active; ARCore session Phase 3 |
-| RND-01 | OpenGL ES 3.0 `RenderEngine` + GLSL ES 3.0 shaders bundled in `app/src/main/assets/shaders/` | `:core-render`, `shaders/` | `SCAFFOLDED` | Shaders verified by `ArmaxAssetManager`; live renderer loop next |
-| RND-02 | Lightweight `.glb` / `.obj` mesh loader for Kenney & Quaternius CC0 assets | `:core-render` | `PLANNED` | Next milestone |
-| RND-03 | Adaptive quality tiers (`LOW` / `BALANCED` / `HIGH` + Auto + Thermal Guard) | `:core-render`, `:core-common` | `UNIT_TESTED` | Verified in `AdaptiveFoundationTest` + wired in Settings & MainMenu |
+| CAM-01 | CameraX zero-copy `SurfaceTexture` rear-camera preview (720p default cap, adaptive resolution) | `:core-camera`, `:core-render` | `VERIFIED` | `CameraXArmaxController` + `ArmaxCameraGlSurfaceView` compiled & packaged (device camera test pending hardware) |
+| CAM-02 | Dual stream (`Preview` + throttled async YUV `ImageAnalysis`), focus, exposure & torch controls | `:core-camera` | `UNIT_TESTED` | `FrameThrottleGate` & `CoordinateTransform` passed in `CameraMathTest` |
+| VIS-01 | Lightweight 2D screen-space CV (`ScreenSpaceLuminanceTracker`: brightness, contrast, motion saliency) | `:core-vision` | `UNIT_TESTED` | `ScreenSpaceVisionTest` passed; MediaPipe Pose `.task` planned next phase |
+| VIS-02 | Head/Torso/Limb hit polygon classifier & HSV team-color check | `:core-vision` | `PLANNED` | Phase 4 (AI Vision) |
+| TRK-01 | 3DoF `ImuTrackingProvider` (`TYPE_ROTATION_VECTOR` → `Accel+Mag` fallback → touch aim) + `HardwareCapabilityMonitor` | `:core-tracking` | `VERIFIED` | Compiled & wired into `UniversalArCombatScreen` |
+| TRK-02 | Separate **Universal AR** (2D/3DoF) vs **Optional ARCore** (6DoF/plane/anchor/depth) backends + `ArBackendResolver` auto-fallback | `:core-common`, `:core-tracking` | `UNIT_TESTED` | `ArBackendResolverTest` & `AngularTargetProjectorTest` passed |
+| RND-01 | Zero-copy OpenGL ES 3.0 `GL_TEXTURE_EXTERNAL_OES` camera background pass (`uZoom`, `uDimFactor`) | `:core-render`, `shaders/` | `VERIFIED` | `ArmaxCameraGlRenderer` compiled & packaged |
+| RND-02 | Lightweight `.glb` / `.obj` 3D mesh loader for Kenney & Quaternius CC0 assets | `:core-render` | `PLANNED` | Next milestone |
+| RND-03 | Adaptive quality tiers (`LOW` / `BALANCED` / `HIGH` + Auto + Thermal Guard) | `:core-render`, `:core-common` | `UNIT_TESTED` | Verified in `AdaptiveFoundationTest` + wired to CameraX config |
 
 ## 4. Offline LAN Multiplayer & Networking (`:core-network`)
 
@@ -87,11 +87,11 @@
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-03 | `GameModesScreen` + `ProfileScreen` (callsign, XP, hardware diagnostics, log viewer) + `LanLobbyPlaceholderScreen` | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-04 | Build Your Blaster / Loadout screen | `:feature-blaster` | `VERIFIED` | Persists active build via DataStore |
-| UI-05 | In-match Tactical HUD overlay preview & Custom HUD Editor (2F/3F/4F Claw) | `:feature-hud` | `SCAFFOLDED` | Interactive preview active; live editor Phase 3 |
-| UI-06 | 7-tab Settings screen (Graphics/Auto/Adaptive, Controls, AR & Tracking, Audio, Haptics, Storage/SAF, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
-| UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash toggle live; AR safety gate before live CameraX Phase |
+| UI-05 | Live AR Combat HUD (crosshair, weapon sway, hit markers, edge arrows, muzzle flash, target brackets, damage vignette, torch/EV/focus controls) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & wired; physical camera QA pending |
+| UI-06 | 7-tab Settings screen (Graphics/Auto/Adaptive, Controls, **AR Mode: AUTO/UNIVERSAL/ARCORE**, Audio, Haptics, Storage/SAF, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
+| UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash; AR safety dialog planned |
 | UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | SAF document import foundation live in Settings → Storage |
 
 ---
 
-*Last updated: Prompt 2 (2026-12-29)*
+*Last updated: Prompt 3 (2026-12-29)*

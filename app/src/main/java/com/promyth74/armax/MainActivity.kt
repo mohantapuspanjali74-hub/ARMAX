@@ -292,10 +292,16 @@ private fun ArmaxAppShell(
             statusMessage = loadingStatus,
             warnings = deviceProfile.capabilityWarnings(),
         )
-        ArmaxRoute.HudPreview -> TacticalHudPreviewScreen(
+        ArmaxRoute.HudPreview -> com.promyth74.armax.feature.hud.UniversalArCombatScreen(
             weaponName = weaponName,
+            damagePerShot = effectiveStats.damage,
             maxAmmo = effectiveStats.magCapacity,
             scopeTier = activeScope,
+            arMode = settings.arMode,
+            qualityProfile = effectiveQuality,
+            deviceProfile = deviceProfile,
+            reducedFlashEnabled = settings.reducedFlashEnabled,
+            hapticsEnabled = settings.hapticsEnabled,
             onExit = { navigateBack() },
         )
         else -> {

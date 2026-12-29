@@ -72,16 +72,21 @@ ARMAX/
 
 ---
 
+## Camera & Universal AR Highlights (`0.3.0-camera-universal-ar`)
+
+- **Zero-Copy CameraX + OpenGL ES 3.0:** Full-screen landscape rear camera feed rendered via `GL_TEXTURE_EXTERNAL_OES` with 720p default processing cap, frame throttling, focus/exposure/torch controls, and live digital scope zoom.
+- **Explicit AR Backend Separation:** `AUTO` / `UNIVERSAL AR` (`2D SCREEN` / `3DoF CAM-REL` — zero fake depth claims) / `ENHANCED ARCORE` (optional `6DoF WORLD` seam with instant fallback).
+- **Live AR Combat HUD:** Dynamic crosshair, weapon sway/recoil, hit markers, directional edge arrows, muzzle flash (Reduced Flash safe), target brackets, damage vignette, and touch-aim fallback.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):
 
 ```bash
-# Run all unit tests (:core-common, :core-game, :core-network, :core-data)
-./gradlew :core-common:test :core-game:test :core-network:test :core-data:testDebugUnitTest
-
-# Build installable debug APK
-./gradlew :app:assembleDebug
+# Run all 7 unit test suites
+./scripts/verify.sh
 ```
 
 *Created and maintained by **PRO.MYTH.74**.*
