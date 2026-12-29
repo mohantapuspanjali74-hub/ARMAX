@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.promyth74.armax.core.common.AdaptiveQualityAdvisor
 import com.promyth74.armax.core.common.ArmaxIdentity
+import com.promyth74.armax.core.common.AssetCategory
+import com.promyth74.armax.core.common.AssetSecurityValidator
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.data.ArmaxSettings
@@ -55,6 +57,7 @@ fun SettingsScreen(
     onUpdateSettings: (ArmaxSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onImportCustomAsset: () -> Unit,
+    catalogueCounts: Map<String, Int> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.GRAPHICS) }
@@ -298,17 +301,41 @@ fun SettingsScreen(
                     ) { onUpdateSettings(settings.copy(hapticsEnabled = it)) }
                 }
                 SettingsTab.STORAGE -> {
-                    Text("OFFLINE ASSET STORAGE (MODERN SAF)", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("Bundled CC0 models & GLSL shaders: $bundledAssetCount entries", color = ArmaxColors.TextPrimary, fontSize = 11.sp)
-                    Text("Custom imported assets: $customAssetCount files ($customAssetsKb KB in app-private storage)", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
-                    Text("No legacy storage permissions requested — imports use Android Storage Access Framework.", color = ArmaxColors.TextMuted, fontSize = 10.sp)
+                    Text("ASSET CATALOGUE & SAF IMPORT", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Bundled CC0 models, attachments, shaders & ML: $bundledAssetCount entries", color = ArmaxColors.TextPrimary, fontSize = 11.sp)
+                    if (catalogueCounts.isNotEmpty()) {
+                        Text(
+                            text = catalogueCounts.entries.sortedBy { it.key }.joinToString("  •  ") { "${it.key}: ${it.value}" },
+                            color = ArmaxColors.Amber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text("Custom SAF imports: $customAssetCount files ($customAssetsKb KB in app-private storage)", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                    Text(
+                        text = "Supported formats: " + AssetCategory.entries.joinToString(" • ") { "${it.label} (${it.allowedExtensions.joinToString("/")})" },
+                        color = ArmaxColors.TextSecondary,
+                        fontSize = 9.sp,
+                    )
+                    Text(
+                        text = "SECURITY: Executable/script files (.js, .py, .sh, .dex, .so, .apk, .lua, etc.) are blocked. Imported scripts are never executed.",
+                        color = ArmaxColors.Crimson,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Button(
                         onClick = onImportCustomAsset,
                         colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.Amber, contentColor = ArmaxColors.Obsidian),
                         shape = RoundedCornerShape(4.dp),
                     ) {
-                        Text("TEST SAF ASSET IMPORT (.GLB / .OBJ / .PNG)", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text("IMPORT ASSET VIA SAF (.GLB / .OBJ / .PNG / .WAV / .TTF)", fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
+                    Text("MESHY SOURCE-TO-PRODUCTION CHECKLIST (9 STEPS)", color = ArmaxColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = AssetSecurityValidator.meshyPostProcessSteps.joinToString("\n"),
+                        color = ArmaxColors.TextMuted,
+                        fontSize = 9.sp,
+                    )
                 }
                 SettingsTab.ABOUT -> {
                     Text(ArmaxIdentity.APP_NAME, color = ArmaxColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)

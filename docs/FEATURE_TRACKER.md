@@ -54,8 +54,10 @@
 | TRK-01 | 3DoF `ImuTrackingProvider` (`TYPE_ROTATION_VECTOR` → `Accel+Mag` fallback → touch aim) + `HardwareCapabilityMonitor` | `:core-tracking` | `VERIFIED` | Compiled & wired into `UniversalArCombatScreen` |
 | TRK-02 | Separate **Universal AR** (2D/3DoF) vs **Optional ARCore** (6DoF/plane/anchor/depth) backends + `ArBackendResolver` auto-fallback | `:core-common`, `:core-tracking` | `UNIT_TESTED` | `ArBackendResolverTest` & `AngularTargetProjectorTest` passed |
 | RND-01 | Zero-copy OpenGL ES 3.0 `GL_TEXTURE_EXTERNAL_OES` camera background pass (`uZoom`, `uDimFactor`) | `:core-render`, `shaders/` | `VERIFIED` | `ArmaxCameraGlRenderer` compiled & packaged |
-| RND-02 | Lightweight `.glb` / `.obj` 3D mesh loader for Kenney & Quaternius CC0 assets | `:core-render` | `PLANNED` | Next milestone |
-| RND-03 | Adaptive quality tiers (`LOW` / `BALANCED` / `HIGH` + Auto + Thermal Guard) | `:core-render`, `:core-common` | `UNIT_TESTED` | Verified in `AdaptiveFoundationTest` + wired to CameraX config |
+| RND-02 | Real `.glb`/`.gltf`/`.obj`/`.mtl` parser + OpenGL ES 3.0 renderer (Kenney `.glb` blasters + Quaternius `.obj` attachments + contact shadow + laser beam + rim lighting) | `:core-render`, `:feature-blaster`, `:feature-hud` | `UNIT_TESTED` | `MeshPipelineTest` parses real `blasterA.glb`, `targetA.glb` & `Scope_1.obj`/`.mtl`; live in `ArmaxBlaster3dSurfaceView` & `ArmaxCameraGlRenderer` (on-device GPU test pending hardware) |
+| RND-03 | Adaptive quality tiers (`LOW` / `BALANCED` / `HIGH` + Auto + Thermal Guard) | `:core-render`, `:core-common` | `UNIT_TESTED` | Verified in `AdaptiveFoundationTest` + drives rim light, turntable spin & particle budget |
+| RND-04 | Allocation-free pooled `ParticleSystemEngine` (muzzle sparks, energy projectiles, motion trails, smoke, impact sparks, explosion shockwaves) | `:core-render`, `:feature-hud` | `UNIT_TESTED` | `ParticleSystemTest` passed; strictly capped by `QualityProfile.maxParticles` |
+| RND-05 | 2.5D VFX composables (`TacticalParallaxLayer`, `HolographicPanel`, `DepthGridFloor`) with LOW-profile simplification | `:core-theme`, `:feature-blaster`, `:feature-hud` | `VERIFIED` | Compiled & packaged in `app-debug.apk` (device visual QA pending) |
 
 ## 4. Offline LAN Multiplayer & Networking (`:core-network`)
 
@@ -77,7 +79,7 @@
 | AUD-03 | Optional `google/oboe` low-latency C++ backend | `:core-audio` | `PLANNED` | Phase 5 evaluation |
 | DAT-01 | Real DataStore Preferences settings & active blaster build persistence | `:core-data` | `VERIFIED` | `DataStoreArmaxSettingsStore` wired on app startup/updates |
 | DAT-02 | Local SQLite DB (`player_profile`, `blaster_loadouts`, `match_history`, `custom_assets`) | `:core-data` | `VERIFIED` | `ArmaxLocalDatabase` (SQLiteOpenHelper v1, zero KSP risk; Room migration seam preserved) |
-| DAT-03 | Bundled & SAF custom asset manager (`ArmaxAssetManager`) | `:core-data` | `VERIFIED` | Scans CC0 `.glb` + GLSL shaders; imports user files via SAF with zero legacy storage perms |
+| DAT-03 | Validated SAF asset manager & `AssetCatalogue` (`MODEL`/`TEXTURE`/`SKIN`/`FONT`/`AUDIO`/`UI_THEME` + strict script blocking) | `:core-data`, `:core-common` | `UNIT_TESTED` | `AssetSecurityValidator` tested in `MeshPipelineTest`; rejects `.js`/`.py`/`.sh`/`.dex`/`.so`/`.apk` etc.; never executes imported scripts |
 
 ## 6. UI Screens & Tactical Design (`:core-theme`, `:feature-*`)
 
@@ -86,12 +88,12 @@
 | UI-01 | Original ARMAX Tactical Dark + Crimson + Amber theme & procedural topo Canvas | `:core-theme` | `VERIFIED` | Active across Splash, Loading, Menu, Modes, Blaster, Profile & Settings |
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
 | UI-03 | `GameModesScreen` + `ProfileScreen` (callsign, XP, hardware diagnostics, log viewer) + `LanLobbyPlaceholderScreen` | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
-| UI-04 | Build Your Blaster / Loadout screen | `:feature-blaster` | `VERIFIED` | Persists active build via DataStore |
-| UI-05 | Live AR Combat HUD (pose skeleton & hitboxes, crosshair, weapon sway, hit markers, edge arrows, muzzle flash, eliminations, torch/EV/focus) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with MediaPipe JNI & `.task` model |
-| UI-06 | 7-tab Settings screen (Graphics/Adaptive, Controls, AR Mode + **Pose Delegate/Team/Friendly Fire/Color Heuristic/Hitbox/Confidence**, Audio, Haptics, Storage/SAF, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
-| UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash; AR safety dialog planned |
-| UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | SAF document import foundation live in Settings → Storage |
+| UI-04 | Build Your Blaster / Loadout screen with live drag-to-orbit 3D GLES 3.0 preview & telemetry | `:feature-blaster` | `VERIFIED` | Previews live Kenney `.glb` + Quaternius `.obj` attachments, LOD & tri count; persists build via DataStore |
+| UI-05 | Live AR Combat HUD (3D first-person weapon over CameraX, pose skeleton/hitboxes, pooled particles/projectiles, crosshair, hit markers, edge arrows, eliminations, torch/EV/focus) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with CC0 3D models, MediaPipe JNI & `.task` model |
+| UI-06 | 7-tab Settings screen (Graphics/Adaptive, Controls, AR Mode + Pose controls, Audio, Haptics, Storage/Asset Catalogue + Meshy 9-step checklist, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
+| UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash & particles; AR safety dialog planned |
+| UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | Categorized SAF import + `AssetCatalogue` summary live in Settings → Storage |
 
 ---
 
-*Last updated: Prompt 4 (2026-12-29)*
+*Last updated: Prompt 5 (2026-12-29)*

@@ -5,7 +5,10 @@ import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.opengl.Matrix
 import com.promyth74.armax.core.common.ArmaxLogger
+import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.game.BlasterBuild
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -13,7 +16,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * Direct OpenGL ES 3.0 zero-copy renderer for CameraX SurfaceTexture (GL_TEXTURE_EXTERNAL_OES).
+ * Direct OpenGL ES 3.0 zero-copy renderer for CameraX SurfaceTexture (GL_TEXTURE_EXTERNAL_OES)
+ * plus optional single-context first-person 3D Kenney/Quaternius blaster overlay.
  * Supports real-time digital scope zoom (uZoom) and dim factor (uDimFactor) with zero CPU frame copy.
  */
 class ArmaxCameraGlRenderer(
@@ -36,6 +40,12 @@ class ArmaxCameraGlRenderer(
         .apply { position(0) }
 
     private val texMatrix = FloatArray(16)
+    private val weaponProjMat = FloatArray(16)
+    private val weaponViewMat = FloatArray(16)
+    private val weaponVpMat = FloatArray(16)
+    private val weaponRootMat = FloatArray(16)
+    private val weaponScenePass = ArmaxBlasterScenePass(context)
+
     private var programId = 0
     private var textureId = 0
     private var uTexMatrixLoc = -1
@@ -53,12 +63,35 @@ class ArmaxCameraGlRenderer(
     @Volatile
     var dimFactor: Float = 1.0f
 
+    @Volatile
+    var show3dWeapon: Boolean = true
+
+    @Volatile
+    var adsBlend: Float = 0f // 0 = hip, 1 = ADS
+
+    @Volatile
+    var recoilKick: Float = 0f
+
+    @Volatile
+    var swayRollDeg: Float = 0f
+
+    @Volatile
+    var swayPitchDeg: Float = 0f
+
+    fun setBlasterBuild(build: BlasterBuild) {
+        weaponScenePass.requestBuild(build)
+    }
+
+    fun setQualityProfile(profile: QualityProfile) {
+        weaponScenePass.qualityProfile = profile
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.04f, 0.05f, 0.06f, 1.0f)
 
-        val vertSrc = loadShader("shaders/camera/camera_oes.vert", FALLBACK_VERT)
-        val fragSrc = loadShader("shaders/camera/camera_oes.frag", FALLBACK_FRAG)
-        programId = linkProgram(vertSrc, fragSrc)
+        val vertSrc = ArmaxGlSupport.loadShaderAsset(context, "shaders/camera/camera_oes.vert", FALLBACK_VERT)
+        val fragSrc = ArmaxGlSupport.loadShaderAsset(context, "shaders/camera/camera_oes.frag", FALLBACK_FRAG)
+        programId = ArmaxGlSupport.linkProgram(vertSrc, fragSrc, "GLES")
         if (programId == 0) {
             ArmaxLogger.e("GLES", "Failed to link camera OES shader program")
             return
@@ -78,19 +111,25 @@ class ArmaxCameraGlRenderer(
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
+        weaponScenePass.initGl()
+
         val st = SurfaceTexture(textureId)
         st.setOnFrameAvailableListener { frameAvailable = true }
         surfaceTexture = st
-        ArmaxLogger.i("GLES", "OpenGL ES 3.0 camera OES surface initialized (tex=$textureId)")
+        ArmaxLogger.i("GLES", "OpenGL ES 3.0 camera OES + 3D weapon surface initialized (tex=$textureId)")
         onSurfaceTextureReady(st)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES30.glViewport(0, 0, width, height)
+        val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
+        Matrix.perspectiveM(weaponProjMat, 0, 52f, aspect, 0.05f, 12f)
+        Matrix.setLookAtM(weaponViewMat, 0, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)
+        Matrix.multiplyMM(weaponVpMat, 0, weaponProjMat, 0, weaponViewMat, 0)
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         val st = surfaceTexture ?: return
         if (frameAvailable) {
             runCatching {
@@ -101,6 +140,8 @@ class ArmaxCameraGlRenderer(
         }
         if (programId == 0 || textureId == 0) return
 
+        // Pass 1: Zero-copy CameraX OES background
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glUseProgram(programId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
@@ -121,9 +162,32 @@ class ArmaxCameraGlRenderer(
 
         GLES30.glDisableVertexAttribArray(0)
         GLES30.glDisableVertexAttribArray(1)
+
+        // Pass 2: First-person 3D Kenney .glb blaster + Quaternius .obj attachments
+        if (show3dWeapon && adsBlend < 0.85f) {
+            GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+            val hipX = 0.62f
+            val hipY = -0.46f
+            val hipZ = -1.35f
+            val t = adsBlend.coerceIn(0f, 1f)
+            val swayX = (-swayRollDeg * 0.003f).coerceIn(-0.08f, 0.08f)
+            val swayY = (swayPitchDeg * 0.002f).coerceIn(-0.05f, 0.05f)
+            val posX = hipX * (1f - t) + swayX
+            val posY = hipY * (1f - t) + (-0.28f) * t + swayY - recoilKick * 0.03f
+            val posZ = hipZ + recoilKick * 0.14f
+
+            Matrix.setIdentityM(weaponRootMat, 0)
+            Matrix.translateM(weaponRootMat, 0, posX, posY, posZ)
+            Matrix.rotateM(weaponRootMat, 0, 6f + recoilKick * 10f, 1f, 0f, 0f)
+            Matrix.rotateM(weaponRootMat, 0, -14f * (1f - t), 0f, 1f, 0f)
+            Matrix.rotateM(weaponRootMat, 0, (-swayRollDeg * 0.25f).coerceIn(-8f, 8f), 0f, 0f, 1f)
+            Matrix.scaleM(weaponRootMat, 0, 0.62f, 0.62f, 0.62f)
+            weaponScenePass.draw(viewProjMat = weaponVpMat, rootModelMat = weaponRootMat, drawShadow = false)
+        }
     }
 
     fun release() {
+        weaponScenePass.release()
         runCatching { surfaceTexture?.release() }
         surfaceTexture = null
         if (textureId != 0) {
@@ -134,44 +198,6 @@ class ArmaxCameraGlRenderer(
             GLES30.glDeleteProgram(programId)
             programId = 0
         }
-    }
-
-    private fun loadShader(assetPath: String, fallback: String): String =
-        runCatching { context.assets.open(assetPath).bufferedReader().use { it.readText() } }
-            .getOrDefault(fallback)
-
-    private fun compileShader(type: Int, source: String): Int {
-        val shader = GLES30.glCreateShader(type)
-        GLES30.glShaderSource(shader, source)
-        GLES30.glCompileShader(shader)
-        val compiled = IntArray(1)
-        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, compiled, 0)
-        if (compiled[0] == 0) {
-            ArmaxLogger.e("GLES", "Shader compile error: ${GLES30.glGetShaderInfoLog(shader)}")
-            GLES30.glDeleteShader(shader)
-            return 0
-        }
-        return shader
-    }
-
-    private fun linkProgram(vertSrc: String, fragSrc: String): Int {
-        val vert = compileShader(GLES30.GL_VERTEX_SHADER, vertSrc)
-        val frag = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc)
-        if (vert == 0 || frag == 0) return 0
-        val prog = GLES30.glCreateProgram()
-        GLES30.glAttachShader(prog, vert)
-        GLES30.glAttachShader(prog, frag)
-        GLES30.glLinkProgram(prog)
-        val linked = IntArray(1)
-        GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, linked, 0)
-        GLES30.glDeleteShader(vert)
-        GLES30.glDeleteShader(frag)
-        if (linked[0] == 0) {
-            ArmaxLogger.e("GLES", "Program link error: ${GLES30.glGetProgramInfoLog(prog)}")
-            GLES30.glDeleteProgram(prog)
-            return 0
-        }
-        return prog
     }
 
     companion object {

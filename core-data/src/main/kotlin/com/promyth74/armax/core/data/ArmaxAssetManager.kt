@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.promyth74.armax.core.common.ArmaxError
 import com.promyth74.armax.core.common.ArmaxLogger
+import com.promyth74.armax.core.common.AssetCategory
+import com.promyth74.armax.core.common.AssetSecurityValidator
 import java.io.File
 
 data class BundledAssetEntry(
@@ -13,15 +15,42 @@ data class BundledAssetEntry(
     val category: String,
 )
 
+data class AssetCatalogueEntry(
+    val displayName: String,
+    val path: String,
+    val category: String,
+    val extension: String,
+    val sizeBytes: Long,
+    val isBundled: Boolean,
+)
+
+data class AssetCatalogue(
+    val entries: List<AssetCatalogueEntry> = emptyList(),
+) {
+    val bundledCount: Int get() = entries.count { it.isBundled }
+    val customCount: Int get() = entries.count { !it.isBundled }
+    val totalBytes: Long get() = entries.sumOf { it.sizeBytes }
+    val countsByCategory: Map<String, Int>
+        get() = entries.groupingBy { it.category }.eachCount()
+}
+
 sealed interface AssetImportResult {
-    data class Success(val localFile: File, val displayName: String, val sizeBytes: Long) : AssetImportResult
+    data class Success(
+        val localFile: File,
+        val displayName: String,
+        val sizeBytes: Long,
+        val category: AssetCategory,
+        val warnings: List<String> = emptyList(),
+    ) : AssetImportResult
+
     data class Failure(val error: ArmaxError) : AssetImportResult
 }
 
 /**
- * Modern Android storage & asset management foundation:
- * - Reads bundled CC0 models & GLSL shaders from APK assets.
- * - Imports user assets strictly via Storage Access Framework (ContentResolver URI) into app-private filesDir.
+ * Modern Android storage & asset management pipeline:
+ * - Reads & catalogues bundled CC0 3D models (.glb/.obj/.mtl), shaders, and ML models from APK assets.
+ * - Imports user assets (models, textures, skins, fonts, audio, UI themes) strictly via Storage Access Framework.
+ * - Validates format & size via [AssetSecurityValidator]; NEVER executes imported scripts.
  * - Requires NO legacy READ/WRITE_EXTERNAL_STORAGE runtime permissions on Android 11–15.
  */
 class ArmaxAssetManager(private val context: Context) {
@@ -33,6 +62,45 @@ class ArmaxAssetManager(private val context: Context) {
         scanFolder("models", "MODEL", this)
         scanFolder("shaders", "SHADER", this)
         ArmaxLogger.i("ASSETS", "Verified $size bundled asset entries (models + shaders).")
+    }
+
+    fun buildCatalogue(): AssetCatalogue {
+        val entries = mutableListOf<AssetCatalogueEntry>()
+        val bundled = scanBundledAssets()
+        for (item in bundled) {
+            val ext = item.path.substringAfterLast('.', "").lowercase()
+            val cat = when {
+                ext == "task" -> "ML_MODEL"
+                ext == "vert" || ext == "frag" -> "SHADER"
+                item.path.contains("/attachments/") -> "ATTACHMENT"
+                ext == "glb" || ext == "gltf" || ext == "obj" -> AssetCategory.MODEL.label
+                ext == "mtl" -> "MATERIAL"
+                else -> item.category
+            }
+            entries += AssetCatalogueEntry(
+                displayName = item.path.substringAfterLast('/'),
+                path = item.path,
+                category = cat,
+                extension = ext,
+                sizeBytes = item.sizeBytes,
+                isBundled = true,
+            )
+        }
+        runCatching {
+            customAssetsDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                val ext = file.extension.lowercase()
+                val cat = AssetCategory.entries.firstOrNull { ext in it.allowedExtensions }?.label ?: "CUSTOM"
+                entries += AssetCatalogueEntry(
+                    displayName = file.name,
+                    path = file.absolutePath,
+                    category = cat,
+                    extension = ext,
+                    sizeBytes = file.length(),
+                    isBundled = false,
+                )
+            }
+        }
+        return AssetCatalogue(entries)
     }
 
     private fun scanFolder(folder: String, category: String, out: MutableList<BundledAssetEntry>) {
@@ -63,14 +131,23 @@ class ArmaxAssetManager(private val context: Context) {
 
     fun importFromSafUri(
         uri: Uri,
-        subFolder: String,
+        subFolder: String = "imported",
         maxBytes: Long = 25L * 1024L * 1024L,
     ): AssetImportResult {
         return try {
             val resolver = context.contentResolver
             val displayName = resolveDisplayName(uri) ?: "asset_${System.currentTimeMillis()}"
+            // Pre-validate extension & block scripts before reading a single byte
+            val preCheck = AssetSecurityValidator.validateFileName(displayName, sizeBytes = 1L, maxBytes = maxBytes)
+            if (!preCheck.accepted || preCheck.category == null) {
+                val reason = preCheck.errors.joinToString(" ").ifBlank { "Unsupported format." }
+                ArmaxLogger.w("ASSETS", "Rejected SAF import '$displayName': $reason")
+                return AssetImportResult.Failure(ArmaxError.AssetLoadFailed(displayName, reason))
+            }
+
             val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val targetDir = File(customAssetsDir, subFolder).apply { mkdirs() }
+            val categoryFolder = preCheck.category!!.name.lowercase()
+            val targetDir = File(customAssetsDir, "$subFolder/$categoryFolder").apply { mkdirs() }
             val destFile = File(targetDir, safeName)
 
             val input = resolver.openInputStream(uri)
@@ -94,8 +171,23 @@ class ArmaxAssetManager(private val context: Context) {
                     }
                 }
             }
-            ArmaxLogger.i("ASSETS", "Imported custom asset '$safeName' ($totalBytes bytes)")
-            AssetImportResult.Success(destFile, displayName, totalBytes)
+
+            val finalCheck = AssetSecurityValidator.validateFileName(displayName, sizeBytes = totalBytes, maxBytes = maxBytes)
+            if (!finalCheck.accepted || finalCheck.category == null) {
+                destFile.delete()
+                return AssetImportResult.Failure(
+                    ArmaxError.AssetLoadFailed(displayName, finalCheck.errors.joinToString(" ")),
+                )
+            }
+
+            ArmaxLogger.i("ASSETS", "Imported ${finalCheck.category!!.label} asset '$safeName' ($totalBytes bytes)")
+            AssetImportResult.Success(
+                localFile = destFile,
+                displayName = displayName,
+                sizeBytes = totalBytes,
+                category = finalCheck.category!!,
+                warnings = finalCheck.warnings,
+            )
         } catch (se: SecurityException) {
             ArmaxLogger.w("ASSETS", "SAF security denial importing asset: ${se.message}")
             AssetImportResult.Failure(ArmaxError.StorageAccessDenied)

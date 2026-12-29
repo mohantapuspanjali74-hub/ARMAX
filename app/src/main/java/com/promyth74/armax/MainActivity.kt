@@ -155,6 +155,7 @@ private fun ArmaxAppShell(
     var bundledAssetCount by remember { mutableIntStateOf(0) }
     var customAssetCount by remember { mutableIntStateOf(0) }
     var customAssetsKb by remember { mutableLongStateOf(0L) }
+    var catalogueCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     var loadingProgress by remember { mutableFloatStateOf(0f) }
     var loadingStatus by remember { mutableStateOf("Starting...") }
@@ -215,9 +216,10 @@ private fun ArmaxAppShell(
             when (val res = withContext(Dispatchers.IO) { container.assetManager.importFromSafUri(uri, "imported") }) {
                 is AssetImportResult.Success -> {
                     withContext(Dispatchers.IO) {
-                        container.database.recordCustomAsset("CUSTOM", res.displayName, res.localFile.absolutePath, res.sizeBytes)
+                        container.database.recordCustomAsset(res.category.name, res.displayName, res.localFile.absolutePath, res.sizeBytes)
                         customAssetCount = container.database.customAssetCount()
                         customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
+                        catalogueCounts = container.assetManager.buildCatalogue().countsByCategory
                     }
                 }
                 is AssetImportResult.Failure -> activeError = res.error
@@ -251,10 +253,12 @@ private fun ArmaxAppShell(
             }
             delay(160)
 
-            loadingStatus = "Scanning CC0 models & GLSL shaders..."
+            loadingStatus = "Cataloguing CC0 models, attachments & shaders..."
             loadingProgress = 0.72f
             withContext(Dispatchers.IO) {
-                bundledAssetCount = container.assetManager.scanBundledAssets().size
+                val cat = container.assetManager.buildCatalogue()
+                bundledAssetCount = cat.bundledCount
+                catalogueCounts = cat.countsByCategory
                 customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
             }
             delay(160)
@@ -309,6 +313,7 @@ private fun ArmaxAppShell(
             reducedFlashEnabled = settings.reducedFlashEnabled,
             hapticsEnabled = settings.hapticsEnabled,
             onExit = { navigateBack() },
+            blasterBuild = activeBuild,
         )
         else -> {
             TacticalTopoBackground {
@@ -404,6 +409,7 @@ private fun ArmaxAppShell(
                             )
                             ArmaxRoute.Blaster -> BlasterBuilderScreen(
                                 build = activeBuild,
+                                qualityProfile = effectiveQuality,
                                 onUpdateBuild = { next ->
                                     activeBuild = next
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
@@ -443,6 +449,7 @@ private fun ArmaxAppShell(
                                     runCatching { safPicker.launch(arrayOf("*/*")) }
                                         .onFailure { activeError = ArmaxError.StorageAccessDenied }
                                 },
+                                catalogueCounts = catalogueCounts,
                             )
                             is ArmaxRoute.LanLobby -> LanLobbyPlaceholderScreen(
                                 mode = route.mode,

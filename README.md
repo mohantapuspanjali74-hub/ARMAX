@@ -87,12 +87,22 @@ ARMAX/
 
 ---
 
+## 3D Engine, Meshy & Asset Pipeline (`0.5.0-3d-asset-pipeline`)
+
+- **Real OpenGL ES 3.0 3D Rendering:** Pure-Kotlin `.glb`/`.gltf`/`.obj`/`.mtl` loader (`MeshPipeline.kt`) powering both the drag-to-orbit **Build Your Blaster** turntable (`ArmaxBlaster3dSurfaceView`) and a single-context first-person 3D blaster overlay directly over the CameraX OES feed (`ArmaxCameraGlRenderer`).
+- **CC0 3D Asset Bundle:** Ships Kenney Blaster Kit `.glb` frames/targets/clips/projectiles and 8 Quaternius `.obj`/`.mtl` weapon attachments (`Scope`, `Silencer`, `Grip`, `Flashlight`) directly inside `app/src/main/assets/models/`.
+- **Meshy Source-Only Pipeline:** Documented in [`docs/MESHY_AND_ASSET_PIPELINE.md`](docs/MESHY_AND_ASSET_PIPELINE.md) with mandatory 9-step post-processing checklist and LOD budgets (`LOD0` 30k / `LOD1` 15k / `LOD2` 6k).
+- **2.5D FX & Pooled Particles:** Allocation-free `ParticleSystemEngine` (sparks, energy projectiles, motion trails, smoke, shockwaves) capped by `QualityProfile.maxParticles`, plus `TacticalParallaxLayer`, `HolographicPanel`, and `DepthGridFloor`.
+- **Validated SAF `AssetCatalogue`:** Supports future `.glb`/`.gltf`/`.obj`, textures (including `.ktx2` seam), skins, fonts, audio, and UI theme JSONs via Storage Access Framework — blocks executable/script files and **never executes imported scripts**.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):
 
 ```bash
-# Run all 7 unit test suites
+# Run all 8 unit test suites and assemble debug APK
 ./scripts/verify.sh
 ```
 

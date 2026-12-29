@@ -11,6 +11,7 @@ echo "1. Unit tests across all core modules..."
   :core-camera:testDebugUnitTest \
   :core-vision:testDebugUnitTest \
   :core-tracking:testDebugUnitTest \
+  :core-render:testDebugUnitTest \
   --no-daemon
 
 echo "2. Android Debug APK assembly..."

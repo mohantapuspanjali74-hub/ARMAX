@@ -2,6 +2,24 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.5.0-3d-asset-pipeline] — 2026-12-29 (Prompt 5)
+
+### Added
+- **Meshy & Asset Pipeline Architecture (`docs/MESHY_AND_ASSET_PIPELINE.md`):** Documented CC0 evaluations (Kenney, Quaternius, Poly Haven, OpenGameArt), Meshy AI source-only workflow & mandatory 9-step post-processing checklist, LOD triangle budgets (`LOD0` 30k / `LOD1` 15k / `LOD2` 6k), and format support matrix (`.glb`, `.gltf`, `.obj`, `.png`, `.ktx2`/Basis seam).
+- **Bundled CC0 3D Models & Attachments (`app/src/main/assets/models/`):** Added Kenney Blaster Kit `blaster{A,B,E,F,K,M}.glb`, `target{A,B}.glb`, `clipA.glb`, `foamBulletA.glb`, and 8 Quaternius `.obj`/`.mtl` attachments (`Scope_{1,2,3}`, `Silencer_{1,Short,long}`, `Grip`, `Flashlight`).
+- **Real `.glb` / `.gltf` / `.obj` / `.mtl` Parser (`:core-render/MeshPipeline.kt`):** Pure-Kotlin glTF 2.0 binary & Wavefront OBJ/MTL parsers with flat normal synthesis, bounding box normalization, LOD recommendation, and profile budget validation.
+- **OpenGL ES 3.0 3D Scene Engine (`:core-render/Armax3dViews.kt`):** Shared `ArmaxGlSupport` cache/shader linker and `ArmaxBlasterScenePass` rendering Kenney `.glb` frames + mounted Quaternius `.obj` attachments + projected contact shadow ellipse + additive `laser_beam` shader + adaptive Fresnel rim light (`0.0` LOW / `0.35` BALANCED / `0.72` HIGH).
+- **Interactive 3D Blaster Builder (`:feature-blaster`):** Embedded drag-to-orbit `ArmaxBlaster3dSurfaceView` with live frame/attachment reload and real LOD/triangle/mod count telemetry badges.
+- **Single-Context First-Person 3D Weapon Pass (`:core-render`, `:feature-hud`):** Integrated `ArmaxBlasterScenePass` directly inside `ArmaxCameraGlRenderer` over the zero-copy CameraX OES feed (zero extra EGL context overhead), driven by IMU sway, ADS blend, and recoil kick.
+- **Pooled 2.5D Particle System (`:core-render/ParticleSystemEngine.kt`):** Allocation-free fixed pool strictly capped by `QualityProfile.maxParticles` supporting `MUZZLE_SPARK`, `ENERGY_PROJECTILE`, `MOTION_TRAIL`, `IMPACT_SPARK`, `SMOKE`, and `EXPLOSION` shockwaves wired into `UniversalArCombatScreen`.
+- **2.5D VFX Composables (`:core-theme/ParallaxAndHoloFx.kt`):** `TacticalParallaxLayer`, `HolographicPanel` (scanlines, corner ticks, low-end simplification), and `DepthGridFloor` fallback arena backdrop.
+- **Shared Security Gate & Categorized SAF `AssetCatalogue` (`:core-common/AssetValidation.kt`, `:core-data/ArmaxAssetManager.kt`, `:feature-settings`):** Blocks executable/script imports (`.js`, `.py`, `.sh`, `.dex`, `.so`, `.apk`, `.lua`, etc. — imported scripts are never executed), routes valid imports into category folders (`MODEL`, `TEXTURE`, `SKIN`, `FONT`, `AUDIO`, `UI_THEME`), warns on `.ktx2` future Basis decoding, and exposes live catalogue counts + Meshy 9-step checklist in Settings → Storage.
+- **Unit Tests:** Added `MeshPipelineTest` and `ParticleSystemTest` (`:core-render`); updated `scripts/verify.sh` to run all 8 test suites.
+
+### Verified
+- All 8 module test tasks (12 test classes, **28 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (APK size: 117,978,473 bytes; verified all bundled CC0 `.glb`/`.obj`/`.mtl`, shaders, and uncompressed `pose_landmarker_lite.task` inside APK).
+- Note: Physical GPU/FPS/visual verification on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.4.0-markerless-pose-combat] — 2026-12-29 (Prompt 4)
 
 ### Added

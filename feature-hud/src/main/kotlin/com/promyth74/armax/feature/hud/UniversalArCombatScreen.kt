@@ -53,15 +53,22 @@ import com.promyth74.armax.core.camera.CameraXArmaxController
 import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.CombatHitZone
 import com.promyth74.armax.core.game.EliminationNotification
 import com.promyth74.armax.core.game.HitboxConfig
 import com.promyth74.armax.core.game.LocalMatchAuthority
 import com.promyth74.armax.core.game.ScopeTier
 import com.promyth74.armax.core.game.TeamSide
+import com.promyth74.armax.core.game.WeaponCatalog
 import com.promyth74.armax.core.game.WeaponStats
 import com.promyth74.armax.core.render.ArmaxCameraGlSurfaceView
+import com.promyth74.armax.core.render.ParticleKind
+import com.promyth74.armax.core.render.ParticleSystemEngine
 import com.promyth74.armax.core.theme.ArmaxColors
+import com.promyth74.armax.core.theme.DepthGridFloor
+import com.promyth74.armax.core.theme.HolographicPanel
+import com.promyth74.armax.core.theme.TacticalParallaxLayer
 import com.promyth74.armax.core.tracking.AngularTarget
 import com.promyth74.armax.core.tracking.AngularTargetProjector
 import com.promyth74.armax.core.tracking.ArBackendManager
@@ -102,6 +109,7 @@ fun UniversalArCombatScreen(
     reducedFlashEnabled: Boolean,
     hapticsEnabled: Boolean,
     onExit: () -> Unit,
+    blasterBuild: BlasterBuild = BlasterBuild(WeaponCatalog.weapons.first().id),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -116,6 +124,8 @@ fun UniversalArCombatScreen(
     val imuProvider = remember { ImuTrackingProvider(context) }
     val backendManager = remember(deviceProfile) { ArBackendManager(deviceProfile, imuProvider) }
     val haptics = remember { ArmaxHapticsController(context) }
+    val particleEngine = remember { ParticleSystemEngine(qualityProfile.maxParticles) }
+    var particleFrameTick by remember { mutableLongStateOf(0L) }
 
     val cameraState by cameraController.runtimeState.collectAsState()
     val poseSnapshot by poseEngine.snapshot.collectAsState()
@@ -180,6 +190,13 @@ fun UniversalArCombatScreen(
     LaunchedEffect(adsActive, scopeTier) {
         glViewRef?.arRenderer?.scopeZoom = if (adsActive) scopeTier.zoomFactor.coerceAtLeast(1.25f) else 1.0f
         glViewRef?.arRenderer?.dimFactor = if (adsActive && scopeTier != ScopeTier.IRON) 0.92f else 1.0f
+        glViewRef?.arRenderer?.adsBlend = if (adsActive) 1.0f else 0.0f
+    }
+
+    LaunchedEffect(blasterBuild, qualityProfile) {
+        particleEngine.applyQualityProfile(qualityProfile)
+        glViewRef?.arRenderer?.setBlasterBuild(blasterBuild)
+        glViewRef?.arRenderer?.setQualityProfile(qualityProfile)
     }
 
     DisposableEffect(Unit) {
@@ -189,10 +206,11 @@ fun UniversalArCombatScreen(
             backendManager.stop()
             glViewRef?.releaseRenderer()
             visionTracker.reset()
+            particleEngine.clear()
         }
     }
 
-    // 60 Hz UI animation & IMU loop
+    // 60 Hz UI animation, particle physics & IMU loop
     LaunchedEffect(Unit) {
         while (true) {
             poseState = imuProvider.currentPose()
@@ -201,6 +219,15 @@ fun UniversalArCombatScreen(
             if (damageVignetteAlpha > 0f) damageVignetteAlpha = (damageVignetteAlpha - 0.045f).coerceAtLeast(0f)
             if (recoilKick > 0f) recoilKick = (recoilKick - 0.12f).coerceAtLeast(0f)
             if (focusRingAlpha > 0f) focusRingAlpha = (focusRingAlpha - 0.04f).coerceAtLeast(0f)
+            glViewRef?.arRenderer?.let { r ->
+                r.recoilKick = recoilKick
+                r.swayRollDeg = poseState.rollDeg
+                r.swayPitchDeg = poseState.pitchDeg
+            }
+            if (particleEngine.activeCount > 0) {
+                particleEngine.step(0.016f)
+                particleFrameTick += 1L
+            }
             val now = System.currentTimeMillis()
             damagePopups.removeAll { now - it.createdAtMs > 850L }
             if (lastElimination != null && now - lastEliminationAtMs > 2200L) {
@@ -227,6 +254,16 @@ fun UniversalArCombatScreen(
         muzzleFlashAlpha = if (reducedFlashEnabled) 0.35f else 0.9f
         recoilKick = 1.0f
         haptics.pulseFire(hapticsEnabled)
+        val muzzleNx = if (adsActive) 0.50f else 0.70f
+        val muzzleNy = if (adsActive) 0.72f else 0.75f
+        particleEngine.spawnShot(
+            muzzleX = muzzleNx,
+            muzzleY = muzzleNy,
+            targetX = 0.50f,
+            targetY = 0.50f,
+            reducedFlash = reducedFlashEnabled,
+        )
+        particleFrameTick += 1L
         val now = System.currentTimeMillis()
 
         // Priority 1: 9-step offline MediaPipe Pose hit registration against live humans
@@ -253,14 +290,17 @@ fun UniversalArCombatScreen(
                     hitMarkerAlpha = 1.0f
                     haptics.pulseHit(hapticsEnabled, hitEvent.isCrit)
                     score += if (hitEvent.isCrit) 150 else 75
+                    if (elim != null) {
+                        particleEngine.spawnElimination(0.5f, 0.5f)
+                        lastElimination = elim
+                        lastEliminationAtMs = now
+                    } else {
+                        particleEngine.spawnHit(0.5f, 0.5f, isCrit = hitEvent.isCrit)
+                    }
                     emitPopup(
                         text = if (hitEvent.isCrit) "HEADSHOT ${hitEvent.damage}" else "${hitEvent.hitZone.label} ${hitEvent.damage}",
                         color = hitMarkerColor,
                     )
-                    if (elim != null) {
-                        lastElimination = elim
-                        lastEliminationAtMs = now
-                    }
                 }
                 return
             }
@@ -280,11 +320,13 @@ fun UniversalArCombatScreen(
             if (idx >= 0) {
                 val nextHp = targets[idx].hp - dmg
                 if (nextHp <= 0) {
+                    particleEngine.spawnElimination(droneHit.screenX, droneHit.screenY)
                     val newBearing = ((targets[idx].bearingDeg + 115f) % 360f) - 180f
                     targets[idx] = targets[idx].copy(bearingDeg = newBearing, hp = targets[idx].maxHp)
                     lastElimination = EliminationNotification(idx + 1, TeamSide.NONE, if (isCrit) CombatHitZone.HEAD else CombatHitZone.TORSO, now, "DRONE ELIMINATED • +150")
                     lastEliminationAtMs = now
                 } else {
+                    particleEngine.spawnHit(droneHit.screenX, droneHit.screenY, isCrit = isCrit)
                     targets[idx] = targets[idx].copy(hp = nextHp)
                 }
             }
@@ -349,22 +391,21 @@ fun UniversalArCombatScreen(
                                 poseEngine.processAsync(bmp)
                             }
                         }
-                    }.also { glViewRef = it }
+                    }.also { view ->
+                        view.arRenderer.setQualityProfile(qualityProfile)
+                        view.arRenderer.setBlasterBuild(blasterBuild)
+                        glViewRef = view
+                    }
                 },
             )
         } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val step = 64f
-                var gx = 0f
-                while (gx < size.width) {
-                    drawLine(Color.White.copy(alpha = 0.04f), Offset(gx, 0f), Offset(gx, size.height), 1f)
-                    gx += step
-                }
-                var gy = 0f
-                while (gy < size.height) {
-                    drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, gy), Offset(size.width, gy), 1f)
-                    gy += step
-                }
+            TacticalParallaxLayer(
+                normX = (poseState.yawDeg / 60f).coerceIn(-1f, 1f),
+                normY = (poseState.pitchDeg / 40f).coerceIn(-1f, 1f),
+                depthPx = if (qualityProfile == QualityProfile.LOW) 0f else 18f,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                DepthGridFloor(lineColor = ArmaxColors.Cyan.copy(alpha = 0.16f))
             }
         }
 
@@ -468,21 +509,23 @@ fun UniversalArCombatScreen(
                 }
             }
 
-            // Camera-relative procedural blaster silhouette
+            // Camera-relative fallback silhouette (only when camera/GLES 3D blaster pass is unavailable)
             val swayX = (-poseState.rollDeg * 1.4f).coerceIn(-28f, 28f)
             val swayY = (recoilKick * 28f) + (poseState.pitchDeg * 0.4f).coerceIn(-18f, 18f)
             val baseX = if (adsActive) w * 0.5f + swayX * 0.3f else w * 0.70f + swayX
             val baseY = if (adsActive) h * 0.80f + swayY else h * 0.84f + swayY
-            val gunBody = Path().apply {
-                moveTo(baseX - 38f, baseY + 120f)
-                lineTo(baseX - 18f, baseY - 40f)
-                lineTo(baseX + 20f, baseY - 40f)
-                lineTo(baseX + 46f, baseY + 120f)
-                close()
+            if (!hasCameraPermission) {
+                val gunBody = Path().apply {
+                    moveTo(baseX - 38f, baseY + 120f)
+                    lineTo(baseX - 18f, baseY - 40f)
+                    lineTo(baseX + 20f, baseY - 40f)
+                    lineTo(baseX + 46f, baseY + 120f)
+                    close()
+                }
+                drawPath(gunBody, Color(0xFF1A1E26).copy(alpha = if (adsActive) 0.55f else 0.92f))
+                drawPath(gunBody, ArmaxColors.SurfaceBorder, style = Stroke(2f))
+                drawLine(ArmaxColors.Cyan.copy(alpha = 0.8f), Offset(baseX - 4f, baseY - 36f), Offset(baseX - 4f, baseY + 30f), 4f)
             }
-            drawPath(gunBody, Color(0xFF1A1E26).copy(alpha = if (adsActive) 0.55f else 0.92f))
-            drawPath(gunBody, ArmaxColors.SurfaceBorder, style = Stroke(2f))
-            drawLine(ArmaxColors.Cyan.copy(alpha = 0.8f), Offset(baseX - 4f, baseY - 36f), Offset(baseX - 4f, baseY + 30f), 4f)
 
             // Muzzle flash
             if (muzzleFlashAlpha > 0f) {
@@ -496,6 +539,35 @@ fun UniversalArCombatScreen(
                     radius = 75f,
                     center = muzzleCenter,
                 )
+            }
+
+            // Pooled 2.5D Particle System (sparks, energy projectiles, trails, smoke, shockwaves)
+            if (particleFrameTick >= 0L) {
+                particleEngine.activeParticles().forEach { p ->
+                    val px = p.x * w
+                    val py = p.y * h
+                    val prevPx = p.prevX * w
+                    val prevPy = p.prevY * h
+                    val col = Color(p.argbColor).copy(alpha = p.alpha)
+                    when (p.kind) {
+                        ParticleKind.ENERGY_PROJECTILE -> {
+                            drawLine(col, Offset(prevPx, prevPy), Offset(px, py), strokeWidth = p.currentSizePx)
+                            drawCircle(Color.White.copy(alpha = p.alpha), radius = p.currentSizePx * 0.65f, center = Offset(px, py))
+                        }
+                        ParticleKind.MOTION_TRAIL -> {
+                            drawLine(col.copy(alpha = p.alpha * 0.55f), Offset(prevPx, prevPy), Offset(px, py), strokeWidth = p.currentSizePx)
+                        }
+                        ParticleKind.EXPLOSION -> {
+                            drawCircle(col, radius = p.currentSizePx, center = Offset(px, py), style = Stroke(width = 4f * p.alpha + 1f))
+                        }
+                        ParticleKind.SMOKE -> {
+                            drawCircle(col.copy(alpha = p.alpha * 0.35f), radius = p.currentSizePx, center = Offset(px, py))
+                        }
+                        ParticleKind.MUZZLE_SPARK, ParticleKind.IMPACT_SPARK -> {
+                            drawCircle(col, radius = p.currentSizePx, center = Offset(px, py))
+                        }
+                    }
+                }
             }
 
             // Dynamic Crosshair & Scope Ring
@@ -602,17 +674,19 @@ fun UniversalArCombatScreen(
         }
 
         // 5) Bottom-Left Vitals & Weapon Info
-        Column(
+        HolographicPanel(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(18.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(ArmaxColors.Carbon.copy(alpha = 0.84f))
-                .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(18.dp),
+            accentColor = ArmaxColors.Cyan,
+            lowEndMode = qualityProfile == QualityProfile.LOW,
         ) {
-            Text("HP 100  •  ARMOR 50  •  ELIM ${matchAuthority.totalEliminations}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
-            Text("$weaponName • ${scopeTier.label} (${scopeTier.zoomFactor}x) • DMG ${weaponStats.damage}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text("HP 100  •  ARMOR 50  •  ELIM ${matchAuthority.totalEliminations}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text("$weaponName • ${scopeTier.label} (${scopeTier.zoomFactor}x) • FX ${particleEngine.activeCount}/${particleEngine.capacity}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+            }
         }
 
         // 6) Bottom-Right Fire / ADS / Reload

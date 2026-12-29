@@ -20,4 +20,5 @@ dependencies {
     api(project(":core-common"))
     api(project(":core-game"))
     api(project(":core-theme"))
+    api(project(":core-render"))
 }
