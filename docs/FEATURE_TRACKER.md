@@ -39,9 +39,9 @@
 | GMP-03 | Advanced Scope & Aiming System (11 tiers: Iron, Red Dot, Holo, 2x, 3x, 4x, 6x, 8x, Sniper 10x, Cyber, Ion Visor), variable zoom steps, weapon-category compatibility, FOV/touch/gyro sensitivity curves & exact GLSL coordinate inverse math | `:core-game`, `:core-render`, `:core-vision`, `:feature-hud` | `UNIT_TESTED` | `ScopeSystemTest` & `ScopedHitRegistrationTest` passed; real camera-space magnification up to 10x + adaptive blur/tint/vignette |
 | GMP-04 | Damage, Armor, Healing (Bandage/Medkit/Boost), DBNO, Revive, Death, Respawn & Recall state machine | `:core-game`, `:feature-hud` | `UNIT_TESTED` | `WeaponAndSurvivalTest` & `WeaponCatalog30Test` passed; live in combat HUD |
 | GMP-05 | Battle Royale 5-phase Safe Zone shrinking math | `:core-game` | `UNIT_TESTED` | `WeaponAndSurvivalTest` passed |
-| GMP-06 | Game mode rules (Solo Ops, FFA, TDM, BR, Beacon Carrier, Outbreak Tag) | `:core-game` | `SCAFFOLDED` | Enum & `GameModesScreen` routes created; runtime loop upcoming |
-| GMP-07 | Loot & inventory capacity/auto-pickup caps | `:core-game` | `PLANNED` | Phase 5 |
-| GMP-08 | Local offline XP, badges & match history rewards | `:core-data`, `:core-game` | `UNIT_TESTED` | `XpProgressionTest` + SQLite `match_history` table created |
+| GMP-06 | All 7 playable game modes (`FREE_FOR_ALL`, `TEAM_DEATHMATCH`, `BATTLE_ROYALE` Solo/Duo/Squad + spectator, `SOLO_OPS`, `ZOMBIE_SURVIVAL` w/ boss, `DRONE_COMBAT` w/ 4 patterns + boss, `CUSTOM_LAN`) + AI bots (`EASY`/`NORMAL`/`HARD`/`EXPERT`) + 6 compact modular maps (`MapCatalog`) | `:core-game`, `:feature-lobby`, `:feature-hud` | `UNIT_TESTED` | `AllGameModesTest` (6 tests) passed; bots obey same weapon restrictions & rules as players |
+| GMP-07 | In-match loot pickups (`MEDKIT`, `BANDAGE`, `ARMOR`, `AMMO`), healing actions & victory/XP/credits rewards | `:core-game`, `:feature-hud`, `:core-data` | `UNIT_TESTED` | `AllGameModesTest` passed; finished matches persist XP & history to SQLite |
+| GMP-08 | Local offline XP, badges & match history rewards | `:core-data`, `:core-game` | `UNIT_TESTED` | `XpProgressionTest` + SQLite `match_history` table wired on match end |
 | GMP-09 | `CombatSessionEngine` (RPM cooldown, 3-round burst queue, shotgun pellets, launcher splash, ammo/reserve/reload, cancel-on-switch, recoil recovery, animations) | `:core-game`, `:feature-hud` | `UNIT_TESTED` | `WeaponCatalog30Test` passed across all 6 categories |
 
 ## 3. Camera, Vision, Tracking & Rendering
@@ -88,13 +88,13 @@
 |---|---|---|---|---|
 | UI-01 | Original ARMAX Tactical Dark + Crimson + Amber theme & procedural topo Canvas | `:core-theme` | `VERIFIED` | Active across Splash, Loading, Menu, Modes, Blaster, Profile & Settings |
 | UI-02 | Animated `SplashScreen`, async `LoadingScreen` & Landscape `MainMenu` (`LobbyScreen`) | `:feature-lobby` | `VERIFIED` | Compiled & wired in `MainActivity`; device visual QA pending |
-| UI-03 | `GameModesScreen` + `ProfileScreen` + full `LanLobbyScreen` (Hotspot/Wi-Fi/Wi-Fi Direct, Host/Join, Discovery, QR Display/Scanner, Manual IP, Player List, Ready/Team, Kick/Lock/Start, Chat/Callouts) | `:feature-lobby` | `VERIFIED` | Compiled & packaged in `app-debug.apk` (dual-device LAN QA pending physical hardware) |
+| UI-03 | 7-mode `GameModesScreen` (map picker, BR Solo/Duo/Squad, AI difficulty/count, Custom Match rules) + `ProfileScreen` + full `LanLobbyScreen` | `:feature-lobby` | `VERIFIED` | Compiled & packaged in `app-debug.apk` (dual-device LAN & visual QA pending physical hardware) |
 | UI-04 | Build Your Blaster 3D Workshop (360° orbit, zoom, pan, inspect/fire/reload anims, AR preview, 8 slots w/ compatibility-filtered optics, materials/colours/skins, SQLite CRUD, 8-stat Compare, `ARMAX-B1:` Share/Import) | `:feature-blaster` | `VERIFIED` | Compiled & packaged with all 23 weapon frames, 11 Kenney `.glb` bodies & 15 attachments (on-device touch/FPS QA pending) |
-| UI-05 | Live AR Combat HUD (`ScopeOverlayRenderer` for 11 scopes, Tap/Hold/Hybrid ADS, variable zoom stepper, magnified pose hitboxes, 3D weapon, pooled FX, `LanCombatOverlay` scoreboard/timer/zone/comms strip) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with all 30 weapon models, `camera_oes.frag`, MediaPipe `.task` & live LAN overlay |
+| UI-05 | Live AR Combat HUD (`ScopeOverlayRenderer` for 11 scopes, Tap/Hold/Hybrid ADS, magnified pose hitboxes, live Bots/Zombies/Drones/Boss silhouettes, `GameModeHudOverlay` w/ scoreboard/MVP/spectator/rewards, `LanCombatOverlay`) | `:feature-hud` | `VERIFIED` | `UniversalArCombatScreen` compiled & packaged with all 30 weapon models, `camera_oes.frag`, MediaPipe `.task` & all 7 mode loops |
 | UI-06 | 7-tab Settings screen (Graphics/Adaptive, scrollable Controls w/ ADS mode, scope blur, reticle/skin/brightness & 10 per-scope sensitivity sliders, AR Mode + Pose controls, Audio, Haptics, Storage/Asset Catalogue + Meshy 9-step checklist, About) | `:feature-settings` | `VERIFIED` | Persisted to DataStore with Reset Defaults |
 | UI-07 | Safety reminder & Reduced Flash accessibility toggle | `:feature-settings`, `:app` | `SCAFFOLDED` | Reduced Flash live on muzzle flash & particles; AR safety dialog planned |
 | UI-08 | Custom Asset Studio (full `.glb` calibration & SFX overrides) | `:feature-settings`, `:core-data` | `SCAFFOLDED` | Categorized SAF import + `AssetCatalogue` summary live in Settings → Storage |
 
 ---
 
-*Last updated: Prompt 9 (2026-12-29)*
+*Last updated: Prompt 10 (2026-12-29)*

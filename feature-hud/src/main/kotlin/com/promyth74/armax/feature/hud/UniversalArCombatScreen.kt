@@ -130,6 +130,10 @@ fun UniversalArCombatScreen(
     adsSensitivity: Float = 0.75f,
     gyroSensitivity: Float = 1.0f,
     scopeSensitivities: Map<String, Float> = ScopeCatalog.defaultSensitivities(),
+    gameMode: com.promyth74.armax.core.common.GameMode = com.promyth74.armax.core.common.GameMode.SOLO_OPS,
+    matchRules: com.promyth74.armax.core.game.CustomMatchRules = com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(gameMode),
+    playerCallsign: String = "MYTH_OP",
+    onMatchCompleted: ((outcome: String, score: Int, kills: Int, deaths: Int, durationSec: Int, xp: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -151,6 +155,17 @@ fun UniversalArCombatScreen(
             initialSecondary = BlasterBuild(if (blasterBuild.frameId == "pis_tactical") "smg_mp5" else "pis_tactical"),
         )
     }
+    var matchNonce by remember { mutableIntStateOf(0) }
+    val modeEngine = remember(gameMode, matchRules, matchNonce) {
+        com.promyth74.armax.core.game.GameModeMatchEngine(
+            selectedMode = gameMode,
+            rules = matchRules,
+            playerCallsign = playerCallsign,
+            playerWeaponId = blasterBuild.frameId,
+        ).apply { startFromLobby(skipCountdown = false) }
+    }
+    var showScoreboard by remember { mutableStateOf(false) }
+    var completionReported by remember(matchNonce) { mutableStateOf(false) }
     val particleEngine = remember { ParticleSystemEngine(qualityProfile.maxParticles) }
     var particleFrameTick by remember { mutableLongStateOf(0L) }
     var combatUiTick by remember { mutableLongStateOf(0L) }
@@ -190,7 +205,7 @@ fun UniversalArCombatScreen(
     var lastElimination by remember { mutableStateOf<EliminationNotification?>(null) }
     var lastEliminationAtMs by remember { mutableLongStateOf(0L) }
 
-    // Angular fallback targets when no human is detected in the camera feed
+    // Angular fallback targets synced cleanly with active GameModeMatchEngine entities
     val targets = remember {
         mutableStateListOf(
             AngularTarget("d1", "DRONE-A", bearingDeg = 0f, elevationDeg = 3f, hp = 100, maxHp = 100),
@@ -260,6 +275,15 @@ fun UniversalArCombatScreen(
     val effectiveFovV = ScopeMath.effectiveFovDeg(40f, currentZoom)
     val projectedTargets = targets.map { t ->
         AngularTargetProjector.project(t, poseState.yawDeg, poseState.pitchDeg, effectiveFovH, effectiveFovV)
+    }
+    val projectedModeEnemies = modeEngine.enemies.filter { it.alive }.map { enemy ->
+        enemy to AngularTargetProjector.project(
+            AngularTarget(enemy.id, enemy.name, enemy.bearingDeg, enemy.elevationDeg, enemy.hp, enemy.maxHp),
+            poseState.yawDeg,
+            poseState.pitchDeg,
+            effectiveFovH,
+            effectiveFovV,
+        )
     }
 
     fun handleFiredShot(shot: FireAttemptResult, now: Long) {
@@ -339,8 +363,37 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // Priority 2: Angular camera-relative training drone fallback (supports AoE launcher splash!)
-        val hitRadius = if (shot.splashRadiusNorm > 0f) shot.splashRadiusNorm else 0.085f
+        // Priority 2: Active GameModeMatchEngine enemies (Bots / Zombies / Drones / Bosses)
+        val hitRadius = if (shot.splashRadiusNorm > 0f) shot.splashRadiusNorm else 0.095f
+        val modeHits = if (shot.splashRadiusNorm > 0f) {
+            projectedModeEnemies.filter { AngularTargetProjector.isWithinHitReticle(it.second, radius = hitRadius) }
+        } else {
+            listOfNotNull(projectedModeEnemies.firstOrNull { AngularTargetProjector.isWithinHitReticle(it.second, radius = hitRadius) })
+        }
+        if (modeHits.isNotEmpty()) {
+            modeHits.forEach { (enemy, proj) ->
+                val isCrit = AngularTargetProjector.isWithinHitReticle(proj, radius = 0.048f)
+                val killedEntry = modeEngine.applyPlayerShot(enemy.id, shot.weapon, isHeadshot = isCrit, nowMs = now)
+                combatEngine.recordHitConfirmed()
+                hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
+                hitMarkerAlpha = 1.0f
+                haptics.pulseHit(hapticsEnabled, isCrit)
+                if (killedEntry != null) {
+                    audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                    particleEngine.spawnElimination(proj.screenX, proj.screenY)
+                    emitPopup(if (enemy.kind.isBoss) "BOSS ELIMINATED!" else "ELIMINATED ${enemy.name}", ArmaxColors.Amber)
+                    score = modeEngine.playerScore
+                } else {
+                    audioEngine.playSfx(if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                    particleEngine.spawnHit(proj.screenX, proj.screenY, isCrit = isCrit)
+                    emitPopup(if (isCrit) "CRIT!" else "HIT", hitMarkerColor)
+                }
+            }
+            combatUiTick += 1L
+            return
+        }
+
+        // Priority 3: Fallback training drones when in empty wave / transition
         val droneHits = if (shot.splashRadiusNorm > 0f) {
             projectedTargets.filter { AngularTargetProjector.isWithinHitReticle(it, radius = hitRadius) }
         } else {
@@ -378,6 +431,10 @@ fun UniversalArCombatScreen(
 
     fun fireShot() {
         val now = System.currentTimeMillis()
+        if (!modeEngine.rules.weaponRestriction.isAllowed(combatEngine.activeWeapon)) {
+            emitPopup("RESTRICTED (${modeEngine.rules.weaponRestriction.label})", ArmaxColors.Crimson)
+            return
+        }
         val attempt = combatEngine.tryFire(nowMs = now, isAds = adsActive)
         when (attempt.status) {
             FireAttemptStatus.FIRED -> {
@@ -434,16 +491,32 @@ fun UniversalArCombatScreen(
         }
     }
 
-    // 60 Hz UI animation, smooth ADS easing, weapon timers, burst queue, particle physics & IMU loop
-    LaunchedEffect(Unit) {
+    // 60 Hz UI animation, smooth ADS easing, match mode simulation, weapon timers, burst queue, particle physics & IMU loop
+    LaunchedEffect(modeEngine) {
         var lanInputDiv = 0
         while (true) {
             val now = System.currentTimeMillis()
             val dt = 0.016f
             poseState = imuProvider.currentPose()
+            modeEngine.step(dt, now)
+            if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.FINISHED && !completionReported) {
+                completionReported = true
+                val rw = modeEngine.rewards
+                onMatchCompleted?.invoke(
+                    rw?.outcomeLabel ?: "COMPLETE",
+                    modeEngine.playerScore,
+                    modeEngine.playerKills,
+                    modeEngine.playerDeaths,
+                    modeEngine.elapsedSec.toInt(),
+                    rw?.xpEarned ?: 25,
+                )
+            }
             lanInputDiv = (lanInputDiv + 1) % 4
             if (lanInputDiv == 0 && com.promyth74.armax.core.network.LanSessionHolder.isActive) {
                 com.promyth74.armax.core.network.LanSessionHolder.sendPoseInput(poseState.yawDeg, poseState.pitchDeg)
+            }
+            if (lanInputDiv == 0) {
+                combatUiTick += 1L
             }
             val targetBlend = if (adsActive) 1.0f else 0.0f
             val adsStep = dt / (combatEngine.activeStatsAndScope.first.adsSpeedMs.coerceAtLeast(90) / 1000f)
@@ -588,7 +661,7 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 2) Full-screen AR Overlay Canvas: Magnified Pose Skeleton/Hitboxes + Targets + Scope Overlay + FX
+        // 2) Full-screen AR Overlay Canvas: Magnified Pose Skeleton/Hitboxes + Live Mode Enemies + Scope Overlay + FX
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -652,20 +725,53 @@ fun UniversalArCombatScreen(
                 }
             }
 
-            // Projected angular training targets when no human tracked
-            if (magnifiedPeople.isEmpty()) {
-                projectedTargets.forEach { proj ->
+            // Live GameModeMatchEngine enemies (Bots, Zombies w/ walk/run/attack/boss, Drones w/ patterns/boss)
+            if (magnifiedPeople.isEmpty() && !com.promyth74.armax.core.network.LanSessionHolder.isActive) {
+                projectedModeEnemies.forEach { (enemy, proj) ->
                     val tx = proj.screenX * w
                     val ty = proj.screenY * h
                     if (proj.isVisible) {
-                        val locked = AngularTargetProjector.isWithinHitReticle(proj)
-                        val boxColor = if (locked) ArmaxColors.Amber else ArmaxColors.Crimson
-                        val half = (if (locked) 34f else 28f) * currentZoom.coerceIn(1f, 2.2f)
-                        drawRect(boxColor.copy(alpha = 0.14f), Offset(tx - half, ty - half), Size(half * 2f, half * 2f))
-                        drawRect(boxColor, Offset(tx - half, ty - half), Size(half * 2f, half * 2f), style = Stroke(if (locked) 3f else 2f))
-                        val hpFrac = (proj.target.hp.toFloat() / proj.target.maxHp.toFloat()).coerceIn(0f, 1f)
-                        drawRect(Color.Black.copy(alpha = 0.65f), Offset(tx - half, ty - half - 10f), Size(half * 2f, 5f))
-                        drawRect(ArmaxColors.Cyan, Offset(tx - half, ty - half - 10f), Size(half * 2f * hpFrac, 5f))
+                        val locked = AngularTargetProjector.isWithinHitReticle(proj, radius = 0.095f)
+                        val isZombie = enemy.kind.name.startsWith("ZOMBIE")
+                        val isDrone = enemy.kind.name.startsWith("DRONE")
+                        val baseCol = when {
+                            enemy.kind.isBoss -> Color(0xFFFF006E)
+                            enemy.animState == com.promyth74.armax.core.game.EnemyAnimState.ATTACK -> ArmaxColors.Amber
+                            isZombie -> Color(0xFF7AE582)
+                            isDrone -> ArmaxColors.Cyan
+                            enemy.team == TeamSide.RED -> ArmaxColors.Amber
+                            else -> ArmaxColors.Crimson
+                        }
+                        val scaleMult = if (enemy.kind.isBoss) 1.55f else if (enemy.kind == com.promyth74.armax.core.game.EnemyKind.ZOMBIE_BRUTE) 1.25f else 1.0f
+                        val half = (if (locked) 34f else 28f) * scaleMult * currentZoom.coerceIn(1f, 2.0f)
+                        val spawnAlpha = if (enemy.animState == com.promyth74.armax.core.game.EnemyAnimState.SPAWNING) 0.45f else 0.92f
+                        if (isDrone) {
+                            // Flying diamond drone silhouette
+                            val dPath = Path().apply {
+                                moveTo(tx, ty - half * 0.7f)
+                                lineTo(tx + half, ty)
+                                lineTo(tx, ty + half * 0.7f)
+                                lineTo(tx - half, ty)
+                                close()
+                            }
+                            drawPath(dPath, baseCol.copy(alpha = 0.18f * spawnAlpha))
+                            drawPath(dPath, baseCol.copy(alpha = spawnAlpha), style = Stroke(if (locked) 3.5f else 2.2f))
+                            drawCircle(baseCol.copy(alpha = spawnAlpha), radius = half * 0.25f, center = Offset(tx, ty))
+                        } else if (isZombie) {
+                            // Zombie head + shoulders silhouette
+                            drawCircle(baseCol.copy(alpha = 0.25f * spawnAlpha), radius = half * 0.42f, center = Offset(tx, ty - half * 0.45f))
+                            drawCircle(baseCol.copy(alpha = spawnAlpha), radius = half * 0.42f, center = Offset(tx, ty - half * 0.45f), style = Stroke(2.5f))
+                            drawRect(baseCol.copy(alpha = 0.20f * spawnAlpha), Offset(tx - half * 0.65f, ty - half * 0.05f), Size(half * 1.3f, half * 1.1f))
+                            drawRect(baseCol.copy(alpha = spawnAlpha), Offset(tx - half * 0.65f, ty - half * 0.05f), Size(half * 1.3f, half * 1.1f), style = Stroke(if (locked) 3.5f else 2.2f))
+                        } else {
+                            // AI Bot tactical frame
+                            drawRect(baseCol.copy(alpha = 0.16f * spawnAlpha), Offset(tx - half * 0.7f, ty - half), Size(half * 1.4f, half * 2f))
+                            drawRect(baseCol.copy(alpha = spawnAlpha), Offset(tx - half * 0.7f, ty - half), Size(half * 1.4f, half * 2f), style = Stroke(if (locked) 3.5f else 2.2f))
+                        }
+                        // HP bar above enemy
+                        val hpFrac = (enemy.hp.toFloat() / enemy.maxHp.toFloat()).coerceIn(0f, 1f)
+                        drawRect(Color.Black.copy(alpha = 0.7f), Offset(tx - half, ty - half - 12f), Size(half * 2f, 5f))
+                        drawRect(baseCol, Offset(tx - half, ty - half - 12f), Size(half * 2f * hpFrac, 5f))
                     } else {
                         val radius = minOf(w, h) * 0.42f
                         val ax = c.x + cos(proj.edgeArrowAngleRad.toDouble()).toFloat() * radius
@@ -678,7 +784,7 @@ fun UniversalArCombatScreen(
                                 lineTo(ax + 10f, ay + 8f)
                                 close()
                             }
-                            drawPath(arrow, ArmaxColors.Crimson.copy(alpha = 0.9f))
+                            drawPath(arrow, (if (enemy.kind.isBoss) ArmaxColors.Amber else ArmaxColors.Crimson).copy(alpha = 0.9f))
                         }
                     }
                 }
@@ -792,8 +898,35 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 2.5) Live Offline LAN Scoreboard, Zone, Events & Quick-Comms Strip (when in LAN session)
-        LanCombatOverlay(modifier = Modifier.fillMaxSize())
+        // 2.5) Live Offline LAN Overlay OR 7-Mode Match HUD Overlay
+        if (com.promyth74.armax.core.network.LanSessionHolder.isActive) {
+            LanCombatOverlay(modifier = Modifier.fillMaxSize())
+        } else {
+            GameModeHudOverlay(
+                engine = modeEngine,
+                showScoreboard = showScoreboard,
+                onToggleScoreboard = { showScoreboard = !showScoreboard },
+                onCollectLoot = { lootId ->
+                    if (modeEngine.collectLoot(lootId)) {
+                        audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                        combatUiTick += 1L
+                    }
+                },
+                onHeal = { item ->
+                    if (modeEngine.useHealItem(item)) {
+                        audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                        emitPopup("HEALED +${item.healthRestore}", ArmaxColors.Cyan)
+                        combatUiTick += 1L
+                    }
+                },
+                onPlayAgain = {
+                    showScoreboard = false
+                    matchNonce += 1
+                },
+                onExit = onExit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // 3) Popups & Elimination Banner
         damagePopups.lastOrNull()?.let { pop ->

@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExitToApp
@@ -87,50 +89,58 @@ fun LobbyScreen(
                     modifier = Modifier.clickable { onOpenModes() },
                 )
             }
-            GameMode.entries.forEach { mode ->
-                val active = mode == selectedMode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (active) ArmaxColors.Crimson else ArmaxColors.Carbon.copy(alpha = 0.9f))
-                        .border(
-                            width = 1.dp,
-                            color = if (active) ArmaxColors.Crimson else ArmaxColors.SurfaceBorder,
-                            shape = RoundedCornerShape(4.dp),
-                        )
-                        .clickable { onSelectMode(mode) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = mode.code,
-                        color = if (active) Color.White else ArmaxColors.TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(24.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                GameMode.entries.forEach { mode ->
+                    val active = mode == selectedMode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (active) ArmaxColors.Crimson else ArmaxColors.Carbon.copy(alpha = 0.9f))
+                            .border(
+                                width = 1.dp,
+                                color = if (active) ArmaxColors.Crimson else ArmaxColors.SurfaceBorder,
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                            .clickable { onSelectMode(mode) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = mode.title,
-                            color = ArmaxColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Text(
-                            text = mode.subtitle,
-                            color = if (active) Color.White.copy(alpha = 0.85f) else ArmaxColors.TextSecondary,
+                            text = mode.code,
+                            color = if (active) Color.White else ArmaxColors.TextMuted,
                             fontSize = 10.sp,
-                            maxLines = 1,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.title,
+                                color = ArmaxColors.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp,
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                color = if (active) Color.White.copy(alpha = 0.85f) else ArmaxColors.TextSecondary,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        Text(
+                            text = if (mode.maxPlayers == 1) "1P" else "${mode.maxPlayers}P",
+                            color = if (active) Color.White else ArmaxColors.Cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
-                    Text(
-                        text = if (mode.maxPlayers == 1) "1P" else "${mode.maxPlayers}P",
-                        color = if (active) Color.White else ArmaxColors.Cyan,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
             }
         }

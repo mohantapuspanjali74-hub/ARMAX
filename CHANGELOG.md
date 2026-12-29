@@ -2,6 +2,22 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.10.0-all-game-modes] — 2026-12-29 (Prompt 10)
+
+### Added
+- **Mode & Map Spec (`docs/GAME_MODES_AND_MAPS.md`):** Documented all 7 playable modes, AI bot difficulty table, 6 compact OPPO-F11-optimized modular maps, and honest future 3D enemy-rig polish notes.
+- **Modular Maps, AI Difficulty & Custom Rules (`:core-game/ArenaMapsAndModes.kt`, `:core-common/ArmaxModels.kt`):**
+  - Expanded `GameMode` to **7 modes**: `FREE_FOR_ALL`, `TEAM_DEATHMATCH`, `BATTLE_ROYALE`, `SOLO_OPS` (Solo Survival), `ZOMBIE_SURVIVAL`, `DRONE_COMBAT`, and `CUSTOM_LAN` (Private Custom Match).
+  - Created `MapCatalog` with 6 compact arenas covering Indoor (`Cyber Bunker`), Outdoor (`Outpost Yard`), Training (`Tactical Range`), Zombie (`Quarantine Lab`), Drone (`Sky Deck`), and compact Battle Royale (`Ashford Sector`, 120×120m), each with spawn points, loot points, cover blocks, boundaries, safe-zone radii, and default `EnvironmentEffect`.
+  - Added `BotDifficulty` (`EASY`/`NORMAL`/`HARD`/`EXPERT`), `BrTeamFormat` (`SOLO`/`DUO`/`SQUAD`), `WeaponRestriction` (`ALL`/`PISTOLS_ONLY`/`SMG_CQC`/`SNIPERS_ONLY`/`ENERGY_ONLY`), `EnvironmentEffect`, and `CustomMatchRules`.
+- **Unified 7-Mode Simulation Engine (`:core-game/GameModeMatchEngine.kt`):** Drives countdown, BR drop phase, safe-zone shrink & damage, loot collection, healing items, wave escalation, AI bots obeying exact weapon restrictions, Zombies (`WALKER`/`RUNNER`/`BRUTE`/`JUGGERNAUT` boss w/ spawn/walk/run/attack/stagger states), Drones (`SCOUT`/`STRAFER`/`INTERCEPTOR`/`VALKYRIE` boss w/ 4 movement patterns), spectator mode, scoreboard/MVP, kill feed, rewards (XP/credits/high score), and victory conditions.
+- **Lobby & Live AR Match HUD (`:feature-lobby/LobbyScreen.kt`, `SecondaryLobbyScreens.kt`, `:feature-hud/GameModeHudOverlay.kt`, `UniversalArCombatScreen.kt`, `MainActivity.kt`):** Scrollable 7-mode rail, map/bot/BR/custom-rules configurator, distinct AR enemy silhouettes (bots, zombies, drones, bosses), boss HP bar, loot/heal pills, scoreboard/MVP sheet, spectator switcher, victory/rewards overlay, and SQLite match-history + XP persistence on match completion.
+- **Unit Tests (`:core-game/src/test/.../AllGameModesTest.kt`):** 6 tests validating all 6 maps and all 7 game modes end-to-end.
+
+### Verified
+- All module test suites (19 test classes, **51 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`119,738,388` bytes).
+- Note: Full rigged skeletal 3D zombie/bot/drone GLB models remain a future Meshy asset-polish pass; physical device testing remains pending attached hardware (0 ADB devices in this headless VM).
+
 ## [0.9.0-offline-lan-multiplayer] — 2026-12-29 (Prompt 9)
 
 ### Added

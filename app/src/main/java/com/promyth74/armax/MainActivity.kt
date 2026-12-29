@@ -152,6 +152,7 @@ private fun ArmaxAppShell(
     val currentRoute = backStack.lastOrNull() ?: ArmaxRoute.MainMenu
 
     var selectedMode by remember { mutableStateOf(GameMode.SOLO_OPS) }
+    var selectedMatchRules by remember { mutableStateOf(com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(GameMode.SOLO_OPS)) }
     var settings by remember { mutableStateOf(ArmaxSettings()) }
     var activeBuild by remember { mutableStateOf(BlasterBuild(WeaponCatalog.weapons.first().id)) }
     var savedLoadouts by remember { mutableStateOf<List<SavedBuildEntry>>(emptyList()) }
@@ -331,6 +332,26 @@ private fun ArmaxAppShell(
             adsSensitivity = settings.adsSensitivity,
             gyroSensitivity = settings.gyroSensitivity,
             scopeSensitivities = settings.scopeSensitivities,
+            gameMode = selectedMode,
+            matchRules = selectedMatchRules,
+            playerCallsign = playerProfile.callsign,
+            onMatchCompleted = { outcome, scoreVal, killsVal, deathsVal, durationSec, xp ->
+                scope.launch(Dispatchers.IO) {
+                    container.database.recordMatch(
+                        MatchHistoryRecord(
+                            modeCode = selectedMode.code,
+                            outcome = outcome,
+                            score = scoreVal,
+                            kills = killsVal,
+                            deaths = deathsVal,
+                            durationSec = durationSec,
+                        ),
+                        xpEarned = xp.toLong(),
+                    )
+                    playerProfile = container.database.getOrCreateProfile()
+                    recentMatches = container.database.recentMatches(8)
+                }
+            },
         )
         else -> {
             TacticalTopoBackground {
@@ -399,7 +420,10 @@ private fun ArmaxAppShell(
                         when (val route = currentRoute) {
                             ArmaxRoute.MainMenu -> LobbyScreen(
                                 selectedMode = selectedMode,
-                                onSelectMode = { selectedMode = it },
+                                onSelectMode = {
+                                    selectedMode = it
+                                    selectedMatchRules = com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(it)
+                                },
                                 activeWeaponName = weaponName,
                                 activeQuality = effectiveQuality,
                                 playerProfile = playerProfile,
@@ -413,9 +437,13 @@ private fun ArmaxAppShell(
                             )
                             ArmaxRoute.GameModes -> GameModesScreen(
                                 selectedMode = selectedMode,
-                                onSelectMode = { selectedMode = it },
+                                onSelectMode = {
+                                    selectedMode = it
+                                    selectedMatchRules = com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(it)
+                                },
                                 onLaunchSoloPreview = {
                                     selectedMode = it
+                                    selectedMatchRules = com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(it)
                                     openHudWithOptionalCamera()
                                 },
                                 onOpenLanLobby = {
@@ -423,6 +451,11 @@ private fun ArmaxAppShell(
                                     navigate(ArmaxRoute.LanLobby(it))
                                 },
                                 onBack = { navigateBack() },
+                                onLaunchWithRules = { mode, customRules ->
+                                    selectedMode = mode
+                                    selectedMatchRules = customRules
+                                    openHudWithOptionalCamera()
+                                },
                             )
                             ArmaxRoute.Blaster -> BlasterBuilderScreen(
                                 build = activeBuild,

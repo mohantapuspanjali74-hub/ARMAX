@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -39,6 +43,7 @@ import com.promyth74.armax.core.data.MatchHistoryRecord
 import com.promyth74.armax.core.data.PlayerProfileRecord
 import com.promyth74.armax.core.theme.ArmaxColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GameModesScreen(
     selectedMode: GameMode,
@@ -46,12 +51,18 @@ fun GameModesScreen(
     onLaunchSoloPreview: (GameMode) -> Unit,
     onOpenLanLobby: (GameMode) -> Unit,
     onBack: () -> Unit,
+    onLaunchWithRules: ((GameMode, com.promyth74.armax.core.game.CustomMatchRules) -> Unit)? = null,
 ) {
+    var rules by remember(selectedMode) {
+        mutableStateOf(com.promyth74.armax.core.game.CustomMatchRules.defaultsFor(selectedMode))
+    }
+    val selectedMap = com.promyth74.armax.core.game.MapCatalog.byId(rules.mapId)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -59,8 +70,8 @@ fun GameModesScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("GAME MODES", color = ArmaxColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                Text("Choose offline Solo Ops or local LAN multiplayer (zero internet required).", color = ArmaxColors.TextSecondary, fontSize = 11.sp)
+                Text("GAME MODES (7 PLAYABLE)", color = ArmaxColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp)
+                Text("Compact offline arenas • Configurable AI bots • Private Custom Match rules.", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
             }
             Text(
                 text = "← BACK",
@@ -75,55 +86,267 @@ fun GameModesScreen(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+
+        // Scrollable 7-mode selector row
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().height(98.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GameMode.entries.forEach { mode ->
+            items(GameMode.entries, key = { it.name }) { mode ->
                 val active = mode == selectedMode
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .width(156.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (active) ArmaxColors.CrimsonDark.copy(alpha = 0.65f) else ArmaxColors.Carbon)
-                        .border(1.dp, if (active) ArmaxColors.Crimson else ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                        .background(if (active) ArmaxColors.CrimsonDark.copy(alpha = 0.72f) else ArmaxColors.Carbon)
+                        .border(1.dp, if (active) ArmaxColors.Amber else ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
                         .clickable { onSelectMode(mode) }
-                        .padding(12.dp),
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(mode.code, color = ArmaxColors.Amber, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                        Text(mode.title, color = ArmaxColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                        Text(mode.subtitle, color = ArmaxColors.TextSecondary, fontSize = 10.sp)
-                        Spacer(modifier = Modifier.height(4.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${mode.code} • ${if (mode.supportsTeams) "TEAM" else "SOLO/FFA"} • ${mode.maxPlayers}P", color = if (active) ArmaxColors.Amber else ArmaxColors.Cyan, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                        Text(mode.title, color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                        Text(mode.subtitle, color = ArmaxColors.TextSecondary, fontSize = 8.sp, maxLines = 2)
+                    }
+                    Text(if (active) "SELECTED" else "TAP TO SELECT", color = if (active) ArmaxColors.Amber else ArmaxColors.TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Bottom: Mode Configuration, Map Picker, Bots & Custom Match Rules
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Left: Map Selection (all 6 compact arenas)
+            Column(
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ArmaxColors.Carbon)
+                    .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text("ARENA MAP (${selectedMap.sizeMeters.toInt()}×${selectedMap.sizeMeters.toInt()}m)", color = ArmaxColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    com.promyth74.armax.core.game.MapCatalog.maps.forEach { m ->
+                        val on = m.id == rules.mapId
                         Text(
-                            text = if (mode.supportsTeams) "TEAM SUPPORT • ${mode.maxPlayers}P" else "SOLO/FFA • ${mode.maxPlayers}P",
-                            color = ArmaxColors.Cyan,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = m.name,
+                            color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                .clickable { rules = rules.copy(mapId = m.id, environmentEffect = m.defaultEffect) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (mode.offlineSoloAvailable) {
-                            Button(
-                                onClick = { onLaunchSoloPreview(mode) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.Amber, contentColor = ArmaxColors.Obsidian),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier.fillMaxWidth().height(34.dp),
-                            ) {
-                                Text("SOLO", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                }
+                Text(selectedMap.description, color = ArmaxColors.TextSecondary, fontSize = 9.sp)
+                Text(
+                    text = "Spawns: ${selectedMap.spawnPoints.size} • Loot: ${selectedMap.lootPoints.size} • Cover: ${selectedMap.coverObjects.size} • Env: ${rules.environmentEffect.label}",
+                    color = ArmaxColors.TextMuted,
+                    fontSize = 8.sp,
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    com.promyth74.armax.core.game.EnvironmentEffect.entries.forEach { fx ->
+                        val on = rules.environmentEffect == fx
+                        Text(
+                            text = fx.label,
+                            color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                            fontSize = 7.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (on) ArmaxColors.Cyan else ArmaxColors.SurfaceElevated)
+                                .clickable { rules = rules.copy(environmentEffect = fx) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            // Right: Mode / Bot / Custom Match Rules + Play / LAN Launch
+            Column(
+                modifier = Modifier
+                    .weight(0.55f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ArmaxColors.Carbon)
+                    .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("${selectedMode.title} RULES & AI", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black)
+
+                    // Bot Difficulty
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("AI:", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        com.promyth74.armax.core.game.BotDifficulty.entries.forEach { d ->
+                            val on = rules.botDifficulty == d
+                            Text(
+                                text = d.label,
+                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) ArmaxColors.Cyan else ArmaxColors.SurfaceElevated)
+                                    .clickable { rules = rules.copy(botDifficulty = d) }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                        Text("BOTS ${rules.botCount}", color = ArmaxColors.Amber, fontSize = 8.sp, fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                rules = rules.copy(botCount = if (rules.botCount >= 7) 1 else rules.botCount + 1)
+                            }.padding(horizontal = 6.dp, vertical = 3.dp))
+                    }
+
+                    // Battle Royale Format
+                    if (selectedMode == GameMode.BATTLE_ROYALE || (selectedMode == GameMode.CUSTOM_LAN && rules.baseMode == GameMode.BATTLE_ROYALE)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("FORMAT:", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            com.promyth74.armax.core.game.BrTeamFormat.entries.forEach { f ->
+                                val on = rules.brFormat == f
+                                Text(
+                                    text = f.label,
+                                    color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                        .clickable { rules = rules.copy(brFormat = f, teamSize = f.teamSize) }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
                             }
                         }
-                        if (mode.maxPlayers > 1) {
-                            Button(
-                                onClick = { onOpenLanLobby(mode) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.SurfaceElevated, contentColor = ArmaxColors.TextPrimary),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier.fillMaxWidth().height(34.dp),
-                            ) {
-                                Text("LAN ROOM", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Weapon Restrictions & Quick Toggles
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        com.promyth74.armax.core.game.WeaponRestriction.entries.forEach { wr ->
+                            val on = rules.weaponRestriction == wr
+                            Text(
+                                text = wr.label,
+                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable { rules = rules.copy(weaponRestriction = wr) }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
+                    // Private Custom Match toggles
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "FF ${if (rules.friendlyFireEnabled) "ON" else "OFF"}",
+                            color = if (rules.friendlyFireEnabled) ArmaxColors.Crimson else ArmaxColors.Cyan,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                rules = rules.copy(friendlyFireEnabled = !rules.friendlyFireEnabled)
+                            }.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                        Text(
+                            text = "RESPAWN ${if (rules.respawnEnabled) "ON" else "OFF"}",
+                            color = if (rules.respawnEnabled) ArmaxColors.Cyan else ArmaxColors.Amber,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                rules = rules.copy(respawnEnabled = !rules.respawnEnabled)
+                            }.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                        Text(
+                            text = "HP ${rules.startingHealth}",
+                            color = ArmaxColors.TextPrimary,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                val nextHp = when (rules.startingHealth) { 100 -> 150; 150 -> 200; else -> 100 }
+                                rules = rules.copy(startingHealth = nextHp)
+                            }.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                        Text(
+                            text = "${rules.durationSec / 60}m",
+                            color = ArmaxColors.TextPrimary,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                val nextSec = when (rules.durationSec) { 180 -> 240; 240 -> 360; else -> 180 }
+                                rules = rules.copy(durationSec = nextSec)
+                            }.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                        Text(
+                            text = "GOAL ${rules.scoreLimit}",
+                            color = ArmaxColors.Amber,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(ArmaxColors.SurfaceElevated).clickable {
+                                val nextGoal = when (rules.scoreLimit) { 5 -> 10; 10 -> 20; 20 -> 30; else -> 5 }
+                                rules = rules.copy(scoreLimit = nextGoal)
+                            }.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (selectedMode == GameMode.CUSTOM_LAN) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("BASE:", color = ArmaxColors.TextSecondary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            listOf(GameMode.FREE_FOR_ALL, GameMode.TEAM_DEATHMATCH, GameMode.BATTLE_ROYALE, GameMode.ZOMBIE_SURVIVAL, GameMode.DRONE_COMBAT).forEach { bm ->
+                                val on = rules.baseMode == bm
+                                Text(
+                                    text = bm.title.split(" ").first(),
+                                    color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated).clickable {
+                                        rules = rules.copy(baseMode = bm, safeZoneEnabled = bm == GameMode.BATTLE_ROYALE)
+                                    }.padding(horizontal = 5.dp, vertical = 3.dp),
+                                )
                             }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (onLaunchWithRules != null) onLaunchWithRules(selectedMode, rules)
+                            else onLaunchSoloPreview(selectedMode)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.Amber, contentColor = ArmaxColors.Obsidian),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.weight(1f).height(38.dp),
+                    ) {
+                        Text("PLAY ${selectedMode.title}", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                    if (selectedMode.maxPlayers > 1) {
+                        Button(
+                            onClick = { onOpenLanLobby(selectedMode) },
+                            colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.Crimson, contentColor = Color.White),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.weight(0.65f).height(38.dp),
+                        ) {
+                            Text("LAN ROOM", fontSize = 10.sp, fontWeight = FontWeight.Black)
                         }
                     }
                 }

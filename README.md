@@ -133,6 +133,14 @@ ARMAX/
 
 ---
 
+## All Game Modes, AI Bots & Modular Maps (`0.10.0-all-game-modes`)
+
+- **7 Playable Game Modes:** `Free For All`, `Team Deathmatch` (Red vs Blue, balancing, FF block, MVP), `Battle Royale` (compact map, Solo/Duo/Squad, drop phase, loot, 5-phase safe zone, spectator mode), `Solo Survival`, `Zombie Survival` (`WALKER`/`RUNNER`/`BRUTE`/`JUGGERNAUT` boss), `Drone Combat` (4 flying movement patterns + `VALKYRIE` boss), and `Private Custom Match` (full rule customization).
+- **AI Bot Parity (`EASY`/`NORMAL`/`HARD`/`EXPERT`):** Bots use real `WeaponCatalog` weapons and strictly obey the exact same weapon restrictions, damage, and team rules as human players.
+- **6 Compact Modular Arenas (`MapCatalog`):** `Cyber Bunker` (Indoor), `Outpost Yard` (Outdoor), `Tactical Range` (Training), `Quarantine Lab` (Zombie), `Sky Deck` (Drone), and `Ashford Sector` (120×120m Battle Royale) with spawns, loot, cover, boundaries, and environment FX (`Night Ops`, `Fog`, `Dust Storm`, `Cyber Haze`).
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

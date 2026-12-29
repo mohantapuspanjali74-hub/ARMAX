@@ -6,8 +6,8 @@ object ArmaxIdentity {
     const val APP_NAME = "ARMAX"
     const val DEVELOPER = "PRO.MYTH.74"
     const val APPLICATION_ID = "com.promyth74.armax"
-    const val VERSION_NAME = "0.9.0-offline-lan-multiplayer"
-    const val VERSION_CODE = 9
+    const val VERSION_NAME = "0.10.0-all-game-modes"
+    const val VERSION_CODE = 10
     const val PROTOCOL_VERSION = 1
 
     const val LAN_TCP_CONTROL_PORT = 50741
@@ -24,11 +24,13 @@ enum class GameMode(
     val supportsTeams: Boolean,
     val offlineSoloAvailable: Boolean,
 ) {
-    SOLO_OPS("01", "SOLO OPS", "Drone waves & bosses", 1, false, true),
-    FREE_FOR_ALL("02", "FREE-FOR-ALL", "Tag everyone, top score wins", 8, false, false),
-    TEAM_DEATHMATCH("03", "TEAM DEATHMATCH", "Alpha vs Bravo squad combat", 8, true, false),
-    BATTLE_ROYALE("04", "BATTLE ROYALE", "Shrinking zone, loot, DBNO & recall", 8, true, true),
-    CUSTOM_LAN("05", "CUSTOM LAN", "Beacon Carrier, Outbreak & rules", 8, true, false),
+    FREE_FOR_ALL("01", "FREE FOR ALL", "Every operator for themselves", 8, false, true),
+    TEAM_DEATHMATCH("02", "TEAM DEATHMATCH", "Red vs Blue squad combat", 8, true, true),
+    BATTLE_ROYALE("03", "BATTLE ROYALE", "Solo/Duo/Squad, loot & safe zone", 8, true, true),
+    SOLO_OPS("04", "SOLO SURVIVAL", "Waves, drones, bots & bosses", 1, false, true),
+    ZOMBIE_SURVIVAL("05", "ZOMBIE SURVIVAL", "Walkers, runners, brutes & boss", 4, true, true),
+    DRONE_COMBAT("06", "DRONE COMBAT", "Flying swarms & Valkyrie boss", 4, true, true),
+    CUSTOM_LAN("07", "CUSTOM MATCH", "Full rules, bots, maps & FX", 8, true, true),
 }
 
 /**
