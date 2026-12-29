@@ -63,15 +63,24 @@ ARMAX/
 
 ---
 
+## Native Foundation Highlights (`0.2.0-native-foundation`)
+
+- **Three Adaptive Performance Profiles (`LOW` / `BALANCED` / `HIGH`)** with live **Thermal Guard**, RAM/GPU/Camera2/Sensor probing, and automatic step-down on OPPO F11 / low-RAM or hot states.
+- **Real Offline Persistence:** AndroidX DataStore Preferences (settings + active blaster build) + local SQLite database (`player_profile`, `blaster_loadouts`, `match_history`, `custom_assets`) + SAF custom asset manager.
+- **On-Demand Permissions:** Zero startup prompts; Camera requested only on HUD/AR entry, API-scoped `NEARBY_WIFI_DEVICES`/`ACCESS_FINE_LOCATION` requested only on LAN lobby entry, modern SAF picker for storage.
+- **Landscape Screen Flow:** `Splash → Loading (async init) → Main Menu → Game Modes / Build Your Blaster / Profile (+ hardware diagnostics & offline logs) / Settings / HUD Preview / LAN Lobby placeholder` with graceful error recovery & exit dialog.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):
 
 ```bash
-# Run all pure-Kotlin JVM unit tests
-./gradlew test
+# Run all unit tests (:core-common, :core-game, :core-network, :core-data)
+./gradlew :core-common:test :core-game:test :core-network:test :core-data:testDebugUnitTest
 
-# Build debug APK
+# Build installable debug APK
 ./gradlew :app:assembleDebug
 ```
 

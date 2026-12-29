@@ -1,7 +1,22 @@
 package com.promyth74.armax.core.data
 
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.BlasterBuild
+import com.promyth74.armax.core.game.WeaponCatalog
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.armaxDataStore by preferencesDataStore(name = "armax_settings")
 
 enum class HudPreset(val label: String) {
     TWO_FINGER("2-FINGER"),
@@ -10,6 +25,7 @@ enum class HudPreset(val label: String) {
 }
 
 data class ArmaxSettings(
+    val autoQualityEnabled: Boolean = true,
     val qualityProfile: QualityProfile = QualityProfile.BALANCED,
     val thermalGuardEnabled: Boolean = true,
     val reducedFlashEnabled: Boolean = false,
@@ -26,8 +42,111 @@ data class ArmaxSettings(
 )
 
 interface ArmaxSettingsStore {
-    fun loadSettings(): ArmaxSettings
-    fun saveSettings(settings: ArmaxSettings)
-    fun loadActiveBuild(): BlasterBuild
-    fun saveActiveBuild(build: BlasterBuild)
+    suspend fun readSettings(): ArmaxSettings
+    suspend fun writeSettings(settings: ArmaxSettings)
+    suspend fun readActiveBuild(): BlasterBuild
+    suspend fun writeActiveBuild(build: BlasterBuild)
+
+    fun loadSettings(): ArmaxSettings = runBlocking { readSettings() }
+    fun saveSettings(settings: ArmaxSettings) = runBlocking { writeSettings(settings) }
+    fun loadActiveBuild(): BlasterBuild = runBlocking { readActiveBuild() }
+    fun saveActiveBuild(build: BlasterBuild) = runBlocking { writeActiveBuild(build) }
+}
+
+/**
+ * Persistent offline DataStore Preferences implementation.
+ */
+class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsStore {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private object Keys {
+        val AUTO_QUALITY = booleanPreferencesKey("auto_quality")
+        val QUALITY_PROFILE = stringPreferencesKey("quality_profile")
+        val THERMAL_GUARD = booleanPreferencesKey("thermal_guard")
+        val REDUCED_FLASH = booleanPreferencesKey("reduced_flash")
+        val PREFER_ARCORE = booleanPreferencesKey("prefer_arcore")
+        val MASTER_VOL = floatPreferencesKey("master_volume")
+        val SFX_VOL = floatPreferencesKey("sfx_volume")
+        val MUSIC_VOL = floatPreferencesKey("music_volume")
+        val HAPTICS = booleanPreferencesKey("haptics_enabled")
+        val GYRO_SENS = floatPreferencesKey("gyro_sensitivity")
+        val ADS_SENS = floatPreferencesKey("ads_sensitivity")
+        val HUD_PRESET = stringPreferencesKey("hud_preset")
+        val CALLSIGN = stringPreferencesKey("callsign")
+        val SAFETY_ACCEPTED = booleanPreferencesKey("safety_accepted")
+        val ACTIVE_BUILD_JSON = stringPreferencesKey("active_build_json")
+    }
+
+    override suspend fun readSettings(): ArmaxSettings = runCatching {
+        context.armaxDataStore.data.map { prefs ->
+            val profileName = prefs[Keys.QUALITY_PROFILE]
+            val presetName = prefs[Keys.HUD_PRESET]
+            ArmaxSettings(
+                autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
+                qualityProfile = QualityProfile.entries.firstOrNull { it.name == profileName } ?: QualityProfile.BALANCED,
+                thermalGuardEnabled = prefs[Keys.THERMAL_GUARD] ?: true,
+                reducedFlashEnabled = prefs[Keys.REDUCED_FLASH] ?: false,
+                preferArCoreWhenAvailable = prefs[Keys.PREFER_ARCORE] ?: true,
+                masterVolume = prefs[Keys.MASTER_VOL] ?: 0.85f,
+                sfxVolume = prefs[Keys.SFX_VOL] ?: 0.90f,
+                musicVolume = prefs[Keys.MUSIC_VOL] ?: 0.45f,
+                hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
+                gyroSensitivity = prefs[Keys.GYRO_SENS] ?: 1.0f,
+                adsSensitivity = prefs[Keys.ADS_SENS] ?: 0.75f,
+                hudPreset = HudPreset.entries.firstOrNull { it.name == presetName } ?: HudPreset.TWO_FINGER,
+                callsign = prefs[Keys.CALLSIGN]?.take(16)?.ifBlank { "MYTH_OP" } ?: "MYTH_OP",
+                safetyAccepted = prefs[Keys.SAFETY_ACCEPTED] ?: false,
+            )
+        }.first()
+    }.onFailure { err ->
+        ArmaxLogger.e("DATASTORE", "Failed to read settings, using defaults", err)
+    }.getOrDefault(ArmaxSettings())
+
+    override suspend fun writeSettings(settings: ArmaxSettings) {
+        runCatching {
+            context.armaxDataStore.edit { prefs ->
+                prefs[Keys.AUTO_QUALITY] = settings.autoQualityEnabled
+                prefs[Keys.QUALITY_PROFILE] = settings.qualityProfile.name
+                prefs[Keys.THERMAL_GUARD] = settings.thermalGuardEnabled
+                prefs[Keys.REDUCED_FLASH] = settings.reducedFlashEnabled
+                prefs[Keys.PREFER_ARCORE] = settings.preferArCoreWhenAvailable
+                prefs[Keys.MASTER_VOL] = settings.masterVolume.coerceIn(0f, 1f)
+                prefs[Keys.SFX_VOL] = settings.sfxVolume.coerceIn(0f, 1f)
+                prefs[Keys.MUSIC_VOL] = settings.musicVolume.coerceIn(0f, 1f)
+                prefs[Keys.HAPTICS] = settings.hapticsEnabled
+                prefs[Keys.GYRO_SENS] = settings.gyroSensitivity.coerceIn(0.1f, 2.0f)
+                prefs[Keys.ADS_SENS] = settings.adsSensitivity.coerceIn(0.1f, 2.0f)
+                prefs[Keys.HUD_PRESET] = settings.hudPreset.name
+                prefs[Keys.CALLSIGN] = settings.callsign.trim().take(16).ifBlank { "MYTH_OP" }
+                prefs[Keys.SAFETY_ACCEPTED] = settings.safetyAccepted
+            }
+        }.onFailure { err ->
+            ArmaxLogger.e("DATASTORE", "Failed to persist settings", err)
+        }
+    }
+
+    override suspend fun readActiveBuild(): BlasterBuild = runCatching {
+        val raw = context.armaxDataStore.data.map { it[Keys.ACTIVE_BUILD_JSON] }.first()
+        if (raw.isNullOrBlank()) BlasterBuild(WeaponCatalog.weapons.first().id)
+        else json.decodeFromString<BlasterBuild>(raw)
+    }.getOrDefault(BlasterBuild(WeaponCatalog.weapons.first().id))
+
+    override suspend fun writeActiveBuild(build: BlasterBuild) {
+        runCatching {
+            val encoded = json.encodeToString(build)
+            context.armaxDataStore.edit { prefs -> prefs[Keys.ACTIVE_BUILD_JSON] = encoded }
+        }.onFailure { err ->
+            ArmaxLogger.e("DATASTORE", "Failed to persist active blaster build", err)
+        }
+    }
+}
+
+class InMemoryArmaxSettingsStore(
+    private var settings: ArmaxSettings = ArmaxSettings(),
+    private var build: BlasterBuild = BlasterBuild(WeaponCatalog.weapons.first().id),
+) : ArmaxSettingsStore {
+    override suspend fun readSettings(): ArmaxSettings = settings
+    override suspend fun writeSettings(settings: ArmaxSettings) { this.settings = settings }
+    override suspend fun readActiveBuild(): BlasterBuild = build
+    override suspend fun writeActiveBuild(build: BlasterBuild) { this.build = build }
 }

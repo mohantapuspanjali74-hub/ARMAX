@@ -19,4 +19,5 @@ dependencies {
     api(project(":core-game"))
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit)
 }

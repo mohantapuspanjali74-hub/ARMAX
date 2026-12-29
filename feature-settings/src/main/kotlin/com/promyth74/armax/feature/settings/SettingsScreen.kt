@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -26,7 +28,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.promyth74.armax.core.common.AdaptiveQualityAdvisor
 import com.promyth74.armax.core.common.ArmaxIdentity
+import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.data.ArmaxSettings
 import com.promyth74.armax.core.theme.ArmaxColors
@@ -37,16 +41,28 @@ private enum class SettingsTab(val label: String) {
     AR_TRACKING("AR & TRACKING"),
     AUDIO("AUDIO"),
     HAPTICS("HAPTICS"),
+    STORAGE("STORAGE"),
     ABOUT("ABOUT"),
 }
 
 @Composable
 fun SettingsScreen(
     settings: ArmaxSettings,
+    deviceProfile: DeviceProfile,
+    bundledAssetCount: Int,
+    customAssetCount: Int,
+    customAssetsKb: Long,
     onUpdateSettings: (ArmaxSettings) -> Unit,
+    onResetDefaults: () -> Unit,
+    onImportCustomAsset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember { mutableStateOf(SettingsTab.GRAPHICS) }
+    val recommendation = AdaptiveQualityAdvisor.recommend(
+        device = deviceProfile,
+        requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
+        thermalGuardEnabled = settings.thermalGuardEnabled,
+    )
 
     Row(
         modifier = modifier
@@ -54,31 +70,48 @@ fun SettingsScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Left category rail (inspired by dark settings reference layout)
+        // Left category rail
         Column(
             modifier = Modifier
                 .weight(0.24f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("SETTINGS", color = ArmaxColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-            SettingsTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                Text(
-                    text = tab.label,
-                    color = if (selected) ArmaxColors.Amber else ArmaxColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (selected) ArmaxColors.Carbon else ArmaxColors.Obsidian.copy(alpha = 0f))
-                        .border(1.dp, if (selected) ArmaxColors.Amber.copy(alpha = 0.6f) else ArmaxColors.SurfaceBorder.copy(alpha = 0f), RoundedCornerShape(4.dp))
-                        .clickable { activeTab = tab }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("SETTINGS", color = ArmaxColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                SettingsTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    Text(
+                        text = tab.label,
+                        color = if (selected) ArmaxColors.Amber else ArmaxColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (selected) ArmaxColors.Carbon else ArmaxColors.Obsidian.copy(alpha = 0f))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) ArmaxColors.Amber.copy(alpha = 0.6f) else ArmaxColors.SurfaceBorder.copy(alpha = 0f),
+                                shape = RoundedCornerShape(4.dp),
+                            )
+                            .clickable { activeTab = tab }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
             }
+            Text(
+                text = "RESET DEFAULTS",
+                color = ArmaxColors.Crimson,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .border(1.dp, ArmaxColors.Crimson.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                    .clickable { onResetDefaults() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
 
         // Right detail pane
@@ -90,48 +123,77 @@ fun SettingsScreen(
                 .background(ArmaxColors.Carbon.copy(alpha = 0.92f))
                 .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (activeTab) {
                 SettingsTab.GRAPHICS -> {
-                    Text("QUALITY PROFILE", color = ArmaxColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    ToggleRow(
+                        title = "AUTO ADAPTIVE PROFILE",
+                        subtitle = "Automatically selects LOW, BALANCED, or HIGH based on RAM, GPU & display.",
+                        checked = settings.autoQualityEnabled,
+                    ) { onUpdateSettings(settings.copy(autoQualityEnabled = it)) }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QualityProfile.entries.forEach { qp ->
-                            val on = qp == settings.qualityProfile
+                            val isActive = recommendation.profile == qp
                             Text(
                                 text = "${qp.label} (${qp.targetFps} FPS)",
-                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                color = if (isActive) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
-                                    .clickable { onUpdateSettings(settings.copy(qualityProfile = qp)) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .background(if (isActive) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable {
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                autoQualityEnabled = false,
+                                                qualityProfile = qp,
+                                            ),
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                             )
                         }
                     }
-                    ToggleRow("THERMAL / ECO GUARD", "Auto-cap FPS on warm devices (OPPO F11 safe)", settings.thermalGuardEnabled) {
-                        onUpdateSettings(settings.copy(thermalGuardEnabled = it))
-                    }
-                    ToggleRow("REDUCED FLASH", "Soften muzzle/damage strobe intensity", settings.reducedFlashEnabled) {
-                        onUpdateSettings(settings.copy(reducedFlashEnabled = it))
-                    }
+                    Text(
+                        text = recommendation.reason,
+                        color = if (recommendation.throttledByGuard) ArmaxColors.Crimson else ArmaxColors.Cyan,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        text = "Active target: ${recommendation.profile.description}",
+                        color = ArmaxColors.TextSecondary,
+                        fontSize = 10.sp,
+                    )
+                    ToggleRow(
+                        title = "THERMAL / ECO GUARD",
+                        subtitle = "Steps profile down under severe heat or low RAM (OPPO F11 protection).",
+                        checked = settings.thermalGuardEnabled,
+                    ) { onUpdateSettings(settings.copy(thermalGuardEnabled = it)) }
+                    ToggleRow(
+                        title = "REDUCED FLASH",
+                        subtitle = "Soften muzzle/damage strobe intensity for visual comfort.",
+                        checked = settings.reducedFlashEnabled,
+                    ) { onUpdateSettings(settings.copy(reducedFlashEnabled = it)) }
                 }
                 SettingsTab.CONTROLS -> {
-                    SliderRow("GYROSCOPE SENSITIVITY", settings.gyroSensitivity) {
+                    SliderRow("GYROSCOPE / IMU SENSITIVITY", settings.gyroSensitivity) {
                         onUpdateSettings(settings.copy(gyroSensitivity = it))
                     }
                     SliderRow("ADS / SCOPE SENSITIVITY", settings.adsSensitivity) {
                         onUpdateSettings(settings.copy(adsSensitivity = it))
                     }
-                    Text("HUD Preset: ${settings.hudPreset.label} (Editor scheduled for Phase 3)", color = ArmaxColors.Cyan, fontSize = 11.sp)
+                    Text("HUD Preset: ${settings.hudPreset.label} (Full drag/scale editor scheduled for Phase 3)", color = ArmaxColors.Cyan, fontSize = 11.sp)
                 }
                 SettingsTab.AR_TRACKING -> {
-                    ToggleRow("USE ARCORE IF AVAILABLE", "Strictly optional. Falls back to 3DoF IMU / Accel+Mag.", settings.preferArCoreWhenAvailable) {
-                        onUpdateSettings(settings.copy(preferArCoreWhenAvailable = it))
-                    }
-                    Text("MediaPipe Pose markerless hit detection wires in Phase 2.", color = ArmaxColors.TextSecondary, fontSize = 11.sp)
+                    ToggleRow(
+                        title = "USE ARCORE WHEN AVAILABLE",
+                        subtitle = "Strictly optional. Falls back to 3DoF Rotation Vector / Accel+Mag / Touch.",
+                        checked = settings.preferArCoreWhenAvailable,
+                    ) { onUpdateSettings(settings.copy(preferArCoreWhenAvailable = it)) }
+                    Text("Detected Tracking: ${deviceProfile.preferredTrackingSource().label}", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("ARCore Present: ${deviceProfile.arCoreAvailable} • Gyro: ${deviceProfile.hasGyroscope} • RotVec: ${deviceProfile.hasRotationVector}", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
                 }
                 SettingsTab.AUDIO -> {
                     SliderRow("MASTER VOLUME", settings.masterVolume) { onUpdateSettings(settings.copy(masterVolume = it)) }
@@ -139,14 +201,29 @@ fun SettingsScreen(
                     SliderRow("MUSIC VOLUME", settings.musicVolume) { onUpdateSettings(settings.copy(musicVolume = it)) }
                 }
                 SettingsTab.HAPTICS -> {
-                    ToggleRow("TACTICAL HAPTICS", "Vibration feedback for fire, hit, headshot & tag", settings.hapticsEnabled) {
-                        onUpdateSettings(settings.copy(hapticsEnabled = it))
+                    ToggleRow(
+                        title = "TACTICAL HAPTICS",
+                        subtitle = "Vibration feedback for fire, hit, headshot & tag events.",
+                        checked = settings.hapticsEnabled,
+                    ) { onUpdateSettings(settings.copy(hapticsEnabled = it)) }
+                }
+                SettingsTab.STORAGE -> {
+                    Text("OFFLINE ASSET STORAGE (MODERN SAF)", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Bundled CC0 models & GLSL shaders: $bundledAssetCount entries", color = ArmaxColors.TextPrimary, fontSize = 11.sp)
+                    Text("Custom imported assets: $customAssetCount files ($customAssetsKb KB in app-private storage)", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                    Text("No legacy storage permissions requested — imports use Android Storage Access Framework.", color = ArmaxColors.TextMuted, fontSize = 10.sp)
+                    Button(
+                        onClick = onImportCustomAsset,
+                        colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.Amber, contentColor = ArmaxColors.Obsidian),
+                        shape = RoundedCornerShape(4.dp),
+                    ) {
+                        Text("TEST SAF ASSET IMPORT (.GLB / .OBJ / .PNG)", fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
                 }
                 SettingsTab.ABOUT -> {
                     Text(ArmaxIdentity.APP_NAME, color = ArmaxColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
                     Text("Developer: ${ArmaxIdentity.DEVELOPER}", color = ArmaxColors.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("Version: ${ArmaxIdentity.VERSION_NAME}", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
+                    Text("Version: ${ArmaxIdentity.VERSION_NAME} (code ${ArmaxIdentity.VERSION_CODE})", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
                     Text("Package: ${ArmaxIdentity.APPLICATION_ID}", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
                     Text("Primary Renderer: OpenGL ES 3.0 + CameraX OES + Jetpack Compose", color = ArmaxColors.Cyan, fontSize = 12.sp)
                     Text("Offline-first • ARCore Optional • Landscape Only", color = ArmaxColors.TextSecondary, fontSize = 11.sp)

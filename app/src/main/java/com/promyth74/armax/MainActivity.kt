@@ -1,67 +1,127 @@
 package com.promyth74.armax
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.promyth74.armax.core.camera.ArmaxPermissionHelper
+import com.promyth74.armax.core.common.AdaptiveQualityAdvisor
+import com.promyth74.armax.core.common.ArmaxError
 import com.promyth74.armax.core.common.ArmaxIdentity
-import com.promyth74.armax.core.common.DeviceProfile
+import com.promyth74.armax.core.common.ArmaxLogger
+import com.promyth74.armax.core.common.ArmaxRoute
 import com.promyth74.armax.core.common.GameMode
 import com.promyth74.armax.core.data.ArmaxSettings
+import com.promyth74.armax.core.data.AssetImportResult
+import com.promyth74.armax.core.data.MatchHistoryRecord
+import com.promyth74.armax.core.data.PlayerProfileRecord
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.WeaponCatalog
 import com.promyth74.armax.core.theme.ArmaxColors
 import com.promyth74.armax.core.theme.ArmaxTheme
 import com.promyth74.armax.core.theme.TacticalTopoBackground
-import com.promyth74.armax.core.tracking.DeviceCapabilityProbe
 import com.promyth74.armax.feature.blaster.BlasterBuilderScreen
 import com.promyth74.armax.feature.hud.TacticalHudPreviewScreen
+import com.promyth74.armax.feature.lobby.GameModesScreen
+import com.promyth74.armax.feature.lobby.LanLobbyPlaceholderScreen
+import com.promyth74.armax.feature.lobby.LoadingScreen
 import com.promyth74.armax.feature.lobby.LobbyScreen
+import com.promyth74.armax.feature.lobby.ProfileScreen
+import com.promyth74.armax.feature.lobby.SplashScreen
 import com.promyth74.armax.feature.settings.SettingsScreen
-
-private enum class ArmaxDestination(val label: String) {
-    PLAY("PLAY"),
-    BLASTER("BLASTER"),
-    SETTINGS("SETTINGS"),
-    HUD_PREVIEW("HUD"),
-}
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private lateinit var container: ArmaxAppContainer
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveLandscape()
-        val deviceProfile = DeviceCapabilityProbe.inspect(this)
+        container = (application as ArmaxApplication).container
+        ArmaxLogger.i("LIFECYCLE", "MainActivity onCreate")
 
         setContent {
             ArmaxTheme {
-                ArmaxAppRoot(deviceProfile = deviceProfile)
+                ArmaxAppShell(
+                    container = container,
+                    onExitApp = { finishAffinity() },
+                    onOpenAppSettings = {
+                        runCatching {
+                            startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", packageName, null)
+                                },
+                            )
+                        }
+                    },
+                    registerBackHandler = { handler ->
+                        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                            override fun handleOnBackPressed() {
+                                handler()
+                            }
+                        })
+                    },
+                )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableImmersiveLandscape()
+        container.hardwareMonitor.startMonitoring()
+        ArmaxLogger.d("LIFECYCLE", "MainActivity onResume (hardware monitor active)")
+    }
+
+    override fun onPause() {
+        container.hardwareMonitor.stopMonitoring()
+        ArmaxLogger.d("LIFECYCLE", "MainActivity onPause (hardware monitor paused)")
+        super.onPause()
     }
 
     private fun enableImmersiveLandscape() {
@@ -74,106 +134,362 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ArmaxAppRoot(deviceProfile: DeviceProfile) {
-    var destination by remember { mutableStateOf(ArmaxDestination.PLAY) }
+private fun ArmaxAppShell(
+    container: ArmaxAppContainer,
+    onExitApp: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    registerBackHandler: (() -> Unit) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val deviceProfile by container.hardwareMonitor.profile.collectAsState()
+
+    val backStack = remember { mutableStateListOf<ArmaxRoute>(ArmaxRoute.Splash) }
+    val currentRoute = backStack.lastOrNull() ?: ArmaxRoute.MainMenu
+
     var selectedMode by remember { mutableStateOf(GameMode.SOLO_OPS) }
-    var activeBuild by remember { mutableStateOf(BlasterBuild(frameId = WeaponCatalog.weapons.first().id)) }
-    var settings by remember {
-        mutableStateOf(ArmaxSettings(qualityProfile = deviceProfile.recommendedQuality()))
+    var settings by remember { mutableStateOf(ArmaxSettings()) }
+    var activeBuild by remember { mutableStateOf(BlasterBuild(WeaponCatalog.weapons.first().id)) }
+    var playerProfile by remember { mutableStateOf(PlayerProfileRecord()) }
+    var recentMatches by remember { mutableStateOf<List<MatchHistoryRecord>>(emptyList()) }
+    var bundledAssetCount by remember { mutableIntStateOf(0) }
+    var customAssetCount by remember { mutableIntStateOf(0) }
+    var customAssetsKb by remember { mutableLongStateOf(0L) }
+
+    var loadingProgress by remember { mutableFloatStateOf(0f) }
+    var loadingStatus by remember { mutableStateOf("Starting...") }
+    var showExitDialog by remember { mutableStateOf(false) }
+    var activeError by remember { mutableStateOf<ArmaxError?>(null) }
+    var hasLanPermission by remember { mutableStateOf(ArmaxPermissionHelper.hasLanPermissions(context)) }
+
+    fun navigate(route: ArmaxRoute, replaceTop: Boolean = false) {
+        if (replaceTop && backStack.isNotEmpty()) {
+            backStack[backStack.lastIndex] = route
+        } else if (backStack.lastOrNull() != route) {
+            backStack.add(route)
+        }
     }
+
+    fun navigateBack() {
+        when (currentRoute) {
+            ArmaxRoute.Splash, ArmaxRoute.Loading, ArmaxRoute.MainMenu -> showExitDialog = true
+            else -> if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else showExitDialog = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        registerBackHandler { navigateBack() }
+    }
+
+    // On-demand Camera permission (requested ONLY when user opens HUD preview)
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result.values.all { it }
+        if (granted) {
+            ArmaxLogger.i("PERM", "Camera permission granted on demand")
+        } else {
+            ArmaxLogger.w("PERM", "Camera permission denied by user")
+            activeError = ArmaxError.CameraPermissionDenied
+        }
+        navigate(ArmaxRoute.HudPreview)
+    }
+
+    // On-demand Nearby LAN permission (requested ONLY inside LAN Lobby screen)
+    val lanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        hasLanPermission = result.values.all { it }
+        ArmaxLogger.i("PERM", "Nearby LAN permission granted=$hasLanPermission")
+    }
+
+    // Modern SAF document picker (zero legacy storage permission)
+    val safPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) {
+            activeError = ArmaxError.StorageAccessDenied
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            when (val res = withContext(Dispatchers.IO) { container.assetManager.importFromSafUri(uri, "imported") }) {
+                is AssetImportResult.Success -> {
+                    withContext(Dispatchers.IO) {
+                        container.database.recordCustomAsset("CUSTOM", res.displayName, res.localFile.absolutePath, res.sizeBytes)
+                        customAssetCount = container.database.customAssetCount()
+                        customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
+                    }
+                }
+                is AssetImportResult.Failure -> activeError = res.error
+            }
+        }
+    }
+
+    fun openHudWithOptionalCamera() {
+        if (ArmaxPermissionHelper.hasCameraPermission(context)) {
+            navigate(ArmaxRoute.HudPreview)
+        } else {
+            cameraPermissionLauncher.launch(ArmaxPermissionHelper.cameraPermissions())
+        }
+    }
+
+    // Real asynchronous initialization inside LoadingScreen
+    if (currentRoute == ArmaxRoute.Loading) {
+        LaunchedEffect(Unit) {
+            loadingStatus = "Loading offline settings..."
+            loadingProgress = 0.2f
+            settings = withContext(Dispatchers.IO) { container.settingsStore.readSettings() }
+            activeBuild = withContext(Dispatchers.IO) { container.settingsStore.readActiveBuild() }
+            delay(160)
+
+            loadingStatus = "Opening local SQLite database..."
+            loadingProgress = 0.45f
+            withContext(Dispatchers.IO) {
+                playerProfile = container.database.getOrCreateProfile()
+                recentMatches = container.database.recentMatches(8)
+                customAssetCount = container.database.customAssetCount()
+            }
+            delay(160)
+
+            loadingStatus = "Scanning CC0 models & GLSL shaders..."
+            loadingProgress = 0.72f
+            withContext(Dispatchers.IO) {
+                bundledAssetCount = container.assetManager.scanBundledAssets().size
+                customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
+            }
+            delay(160)
+
+            loadingStatus = "Probing hardware, sensors & thermal guard..."
+            loadingProgress = 0.94f
+            val hw = container.hardwareMonitor.refresh()
+            val rec = AdaptiveQualityAdvisor.recommend(
+                hw,
+                requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
+                thermalGuardEnabled = settings.thermalGuardEnabled,
+            )
+            ArmaxLogger.i("BOOT", "Adaptive profile=${rec.profile.label} (${rec.reason})")
+            if (!hw.gpu.supportsGles30) activeError = ArmaxError.UnsupportedGraphics
+            loadingProgress = 1.0f
+            loadingStatus = "Ready."
+            delay(260)
+            navigate(ArmaxRoute.MainMenu, replaceTop = true)
+        }
+    }
+
+    val effectiveQuality = AdaptiveQualityAdvisor.recommend(
+        device = deviceProfile,
+        requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
+        thermalGuardEnabled = settings.thermalGuardEnabled,
+    ).profile
 
     val (effectiveStats, activeScope) = WeaponCatalog.computeEffectiveStats(activeBuild)
     val weaponName = WeaponCatalog.weaponById(activeBuild.frameId).name
 
-    if (destination == ArmaxDestination.HUD_PREVIEW) {
-        TacticalHudPreviewScreen(
+    when (currentRoute) {
+        ArmaxRoute.Splash -> SplashScreen(onFinished = { navigate(ArmaxRoute.Loading, replaceTop = true) })
+        ArmaxRoute.Loading -> LoadingScreen(
+            progress = loadingProgress,
+            statusMessage = loadingStatus,
+            warnings = deviceProfile.capabilityWarnings(),
+        )
+        ArmaxRoute.HudPreview -> TacticalHudPreviewScreen(
             weaponName = weaponName,
             maxAmmo = effectiveStats.magCapacity,
             scopeTier = activeScope,
-            onExit = { destination = ArmaxDestination.PLAY },
+            onExit = { navigateBack() },
         )
-        return
-    }
-
-    TacticalTopoBackground {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Tactical Navigation Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ArmaxColors.Carbon.copy(alpha = 0.92f))
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    Text(
-                        text = ArmaxIdentity.APP_NAME,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 2.sp,
+        else -> {
+            TacticalTopoBackground {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Shared Tactical Top Navigation Bar
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(ArmaxColors.Crimson)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
-                    listOf(
-                        ArmaxDestination.PLAY,
-                        ArmaxDestination.BLASTER,
-                        ArmaxDestination.SETTINGS,
-                    ).forEach { nav ->
-                        val active = nav == destination
-                        Text(
-                            text = nav.label,
-                            color = if (active) ArmaxColors.Amber else ArmaxColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (active) ArmaxColors.SurfaceElevated else Color.Transparent)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (active) ArmaxColors.Amber.copy(alpha = 0.45f) else Color.Transparent,
-                                    shape = RoundedCornerShape(3.dp),
+                            .fillMaxWidth()
+                            .background(ArmaxColors.Carbon.copy(alpha = 0.92f))
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = ArmaxIdentity.APP_NAME,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 2.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(ArmaxColors.Crimson)
+                                    .clickable { navigate(ArmaxRoute.MainMenu, replaceTop = true) }
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                            listOf(
+                                ArmaxRoute.MainMenu,
+                                ArmaxRoute.GameModes,
+                                ArmaxRoute.Blaster,
+                                ArmaxRoute.Profile,
+                                ArmaxRoute.Settings,
+                            ).forEach { nav ->
+                                val active = nav == currentRoute
+                                Text(
+                                    text = nav.label,
+                                    color = if (active) ArmaxColors.Amber else ArmaxColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (active) ArmaxColors.SurfaceElevated else Color.Transparent)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (active) ArmaxColors.Amber.copy(alpha = 0.45f) else Color.Transparent,
+                                            shape = RoundedCornerShape(3.dp),
+                                        )
+                                        .clickable { navigate(nav) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
-                                .clickable { destination = nav }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            }
+                        }
+                        Text(
+                            text = "${ArmaxIdentity.DEVELOPER}  •  ${playerProfile.callsign}  •  ${effectiveQuality.label}",
+                            color = ArmaxColors.TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
-                }
-                Text(
-                    text = "${ArmaxIdentity.DEVELOPER}  •  ${settings.callsign}",
-                    color = ArmaxColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                )
-            }
 
-            when (destination) {
-                ArmaxDestination.PLAY -> LobbyScreen(
-                    selectedMode = selectedMode,
-                    onSelectMode = { selectedMode = it },
-                    activeWeaponName = weaponName,
-                    deviceProfile = deviceProfile,
-                    onOpenBlaster = { destination = ArmaxDestination.BLASTER },
-                    onDeployPreview = { destination = ArmaxDestination.HUD_PREVIEW },
-                )
-                ArmaxDestination.BLASTER -> BlasterBuilderScreen(
-                    build = activeBuild,
-                    onUpdateBuild = { activeBuild = it },
-                )
-                ArmaxDestination.SETTINGS -> SettingsScreen(
-                    settings = settings,
-                    onUpdateSettings = { settings = it },
-                )
-                ArmaxDestination.HUD_PREVIEW -> Unit
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (val route = currentRoute) {
+                            ArmaxRoute.MainMenu -> LobbyScreen(
+                                selectedMode = selectedMode,
+                                onSelectMode = { selectedMode = it },
+                                activeWeaponName = weaponName,
+                                activeQuality = effectiveQuality,
+                                playerProfile = playerProfile,
+                                deviceProfile = deviceProfile,
+                                bundledAssetCount = bundledAssetCount,
+                                onOpenModes = { navigate(ArmaxRoute.GameModes) },
+                                onOpenBlaster = { navigate(ArmaxRoute.Blaster) },
+                                onOpenProfile = { navigate(ArmaxRoute.Profile) },
+                                onDeployPreview = { openHudWithOptionalCamera() },
+                                onRequestExit = { showExitDialog = true },
+                            )
+                            ArmaxRoute.GameModes -> GameModesScreen(
+                                selectedMode = selectedMode,
+                                onSelectMode = { selectedMode = it },
+                                onLaunchSoloPreview = {
+                                    selectedMode = it
+                                    openHudWithOptionalCamera()
+                                },
+                                onOpenLanLobby = {
+                                    selectedMode = it
+                                    navigate(ArmaxRoute.LanLobby(it))
+                                },
+                                onBack = { navigateBack() },
+                            )
+                            ArmaxRoute.Blaster -> BlasterBuilderScreen(
+                                build = activeBuild,
+                                onUpdateBuild = { next ->
+                                    activeBuild = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
+                                },
+                            )
+                            ArmaxRoute.Profile -> ProfileScreen(
+                                profile = playerProfile,
+                                recentMatches = recentMatches,
+                                deviceProfile = deviceProfile,
+                                logs = ArmaxLogger.recentEntries(30),
+                                customAssetCount = customAssetCount,
+                                onSaveCallsign = { name ->
+                                    scope.launch {
+                                        playerProfile = withContext(Dispatchers.IO) { container.database.updateCallsign(name) }
+                                        settings = settings.copy(callsign = playerProfile.callsign)
+                                        withContext(Dispatchers.IO) { container.settingsStore.writeSettings(settings) }
+                                    }
+                                },
+                                onBack = { navigateBack() },
+                            )
+                            ArmaxRoute.Settings -> SettingsScreen(
+                                settings = settings,
+                                deviceProfile = deviceProfile,
+                                bundledAssetCount = bundledAssetCount,
+                                customAssetCount = customAssetCount,
+                                customAssetsKb = customAssetsKb,
+                                onUpdateSettings = { next ->
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onResetDefaults = {
+                                    val fresh = ArmaxSettings(callsign = playerProfile.callsign)
+                                    settings = fresh
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(fresh) }
+                                },
+                                onImportCustomAsset = {
+                                    runCatching { safPicker.launch(arrayOf("*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                            )
+                            is ArmaxRoute.LanLobby -> LanLobbyPlaceholderScreen(
+                                mode = route.mode,
+                                hasLanPermission = hasLanPermission,
+                                onRequestLanPermission = {
+                                    lanPermissionLauncher.launch(ArmaxPermissionHelper.lanDiscoveryPermissions())
+                                },
+                                onBack = { navigateBack() },
+                            )
+                            else -> Unit
+                        }
+                    }
+                }
             }
         }
+    }
+
+    // Graceful recoverable error dialog
+    activeError?.let { err ->
+        AlertDialog(
+            onDismissRequest = { activeError = null },
+            title = { Text("${err.title} (${err.code})", color = ArmaxColors.Amber, fontWeight = FontWeight.Black, fontSize = 15.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(err.message, color = ArmaxColors.TextPrimary, fontSize = 12.sp)
+                    Text(err.recoveryHint, color = ArmaxColors.TextSecondary, fontSize = 11.sp)
+                }
+            },
+            containerColor = ArmaxColors.Carbon,
+            confirmButton = {
+                if (err is ArmaxError.CameraPermissionDenied || err is ArmaxError.CameraPermissionPermanentlyDenied) {
+                    TextButton(onClick = { activeError = null; onOpenAppSettings() }) {
+                        Text("APP SETTINGS", color = ArmaxColors.Cyan, fontWeight = FontWeight.Bold)
+                    }
+                }
+                TextButton(onClick = { activeError = null }) {
+                    Text("CONTINUE", color = ArmaxColors.Amber, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+
+    // Exit confirmation dialog
+    if (showExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("EXIT ARMAX?", color = ArmaxColors.TextPrimary, fontWeight = FontWeight.Black) },
+            text = { Text("All settings, loadouts, and local stats are saved offline.", color = ArmaxColors.TextSecondary, fontSize = 12.sp) },
+            containerColor = ArmaxColors.Carbon,
+            confirmButton = {
+                TextButton(onClick = { showExitDialog = false; onExitApp() }) {
+                    Text("EXIT", color = ArmaxColors.Crimson, fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDialog = false }) {
+                    Text("CANCEL", color = ArmaxColors.Cyan, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
     }
 }

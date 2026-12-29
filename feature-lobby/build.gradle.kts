@@ -18,6 +18,7 @@ android {
 
 dependencies {
     api(project(":core-common"))
+    api(project(":core-data"))
     api(project(":core-game"))
     api(project(":core-theme"))
 }

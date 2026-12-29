@@ -2,6 +2,22 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.2.0-native-foundation] — 2026-12-29 (Prompt 2)
+
+### Added
+- **Application Lifecycle & DI:** `ArmaxApplication`, `ArmaxAppContainer`, `onTrimMemory` hook, rotating local file logger (`filesDir/logs/armax.log`), and uncaught exception crash reporter (`filesDir/logs/crash_*.log`).
+- **Three Adaptive Performance Profiles:** `LOW` (480p/540p, 30 FPS, light AI), `BALANCED` (720p, 30–45 FPS), `HIGH` (enhanced 720p/1080p, up to 60 FPS) + pure-Kotlin `AdaptiveQualityAdvisor` with automatic thermal & low-RAM step-down.
+- **Hardware Capability Monitoring:** Live `HardwareCapabilityMonitor` probing RAM (`MemoryInfo`), Thermal status (`PowerManager.OnThermalStatusChangedListener`), GPU OpenGL ES version, Camera2 hardware levels, sensors (gyro/rotation vector/accel/mag), display refresh rate, and optional ARCore availability.
+- **Persistent Offline Storage:** `DataStoreArmaxSettingsStore` (settings + JSON-serialized active blaster build) and local SQLite database (`ArmaxLocalDatabase` v1: `player_profile`, `blaster_loadouts`, `match_history`, `custom_assets`) with `XpProgression` helper.
+- **Modern Asset & Permission Foundations:** `ArmaxAssetManager` (bundled CC0 `.glb` + GLSL shader scanner + SAF importer to app-private `filesDir/custom_assets/`) and on-demand `ArmaxPermissionHelper` (Camera, API-scoped `NEARBY_WIFI_DEVICES` vs `ACCESS_FINE_LOCATION` maxSdk 32, zero startup prompts, zero legacy storage permissions).
+- **Initial Functional Screens & Typed Navigation:** Animated `SplashScreen`, async initializing `LoadingScreen`, enhanced `MainMenu` (`LobbyScreen`), `GameModesScreen`, `ProfileScreen` (callsign edit, XP, match history, hardware diagnostics, offline log viewer), 7-tab `SettingsScreen` (with Auto Adaptive & Storage/SAF tab), structured `LanLobbyPlaceholderScreen`, recoverable `ArmaxError` dialogs, and back/exit confirmation dialog.
+- **Bundled Shaders:** Copied GLSL ES 3.0 shaders into `app/src/main/assets/shaders/` for runtime asset verification.
+- **Unit Tests:** Added `AdaptiveFoundationTest` (`:core-common`) and `XpProgressionTest` (`:core-data`).
+
+### Verified
+- `./gradlew :core-common:test :core-game:test :core-network:test :core-data:testDebugUnitTest :app:assembleDebug --offline --no-daemon` passed.
+- Physical OPPO F11 and iQOO Z10x launch testing not possible in headless remote VM (no ADB devices attached).
+
 ## [0.1.0-foundation] — 2026-12-29 (Prompt 1)
 
 ### Added

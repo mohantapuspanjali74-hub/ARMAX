@@ -1,0 +1,269 @@
+package com.promyth74.armax.core.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.promyth74.armax.core.common.ArmaxLogger
+import com.promyth74.armax.core.game.BlasterBuild
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+data class PlayerProfileRecord(
+    val id: Int = 1,
+    val callsign: String = "MYTH_OP",
+    val totalXp: Long = 0L,
+    val matchesPlayed: Int = 0,
+    val wins: Int = 0,
+    val kills: Int = 0,
+    val bestSoloWave: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+) {
+    val level: Int get() = XpProgression.levelForXp(totalXp)
+    val levelProgress: Float get() = XpProgression.progressInLevel(totalXp)
+}
+
+data class MatchHistoryRecord(
+    val id: Long = 0L,
+    val modeCode: String,
+    val outcome: String,
+    val score: Int,
+    val kills: Int,
+    val deaths: Int,
+    val durationSec: Int,
+    val playedAtMs: Long = System.currentTimeMillis(),
+)
+
+data class CustomAssetRecord(
+    val id: Long = 0L,
+    val assetType: String,
+    val displayName: String,
+    val localPath: String,
+    val sizeBytes: Long,
+    val importedAtMs: Long = System.currentTimeMillis(),
+)
+
+object XpProgression {
+    const val XP_PER_LEVEL = 500L
+
+    fun levelForXp(totalXp: Long): Int = ((totalXp.coerceAtLeast(0L) / XP_PER_LEVEL) + 1L).toInt()
+
+    fun progressInLevel(totalXp: Long): Float =
+        ((totalXp.coerceAtLeast(0L) % XP_PER_LEVEL).toFloat() / XP_PER_LEVEL.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * Local offline SQLite database foundation for ARMAX.
+ * Uses Android's built-in SQLiteOpenHelper (zero annotation-processor build dependency)
+ * behind a clean repository contract so Room can be swapped in later if desired.
+ */
+class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
+    context,
+    DATABASE_NAME,
+    null,
+    DATABASE_VERSION,
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE player_profile (
+                id INTEGER PRIMARY KEY,
+                callsign TEXT NOT NULL,
+                total_xp INTEGER NOT NULL DEFAULT 0,
+                matches_played INTEGER NOT NULL DEFAULT 0,
+                wins INTEGER NOT NULL DEFAULT 0,
+                kills INTEGER NOT NULL DEFAULT 0,
+                best_solo_wave INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE blaster_loadouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                frame_id TEXT NOT NULL,
+                build_json TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE match_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mode_code TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                score INTEGER NOT NULL,
+                kills INTEGER NOT NULL,
+                deaths INTEGER NOT NULL,
+                duration_sec INTEGER NOT NULL,
+                played_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE custom_assets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                asset_type TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                local_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                imported_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+
+        val now = System.currentTimeMillis()
+        val seed = ContentValues().apply {
+            put("id", 1)
+            put("callsign", "MYTH_OP")
+            put("total_xp", 0L)
+            put("matches_played", 0)
+            put("wins", 0)
+            put("kills", 0)
+            put("best_solo_wave", 0)
+            put("updated_at_ms", now)
+        }
+        db.insert("player_profile", null, seed)
+        ArmaxLogger.i("DB", "Created ARMAX local SQLite database v$DATABASE_VERSION")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        ArmaxLogger.w("DB", "Database schema upgrade requested ($oldVersion -> $newVersion)")
+    }
+
+    fun getOrCreateProfile(): PlayerProfileRecord = runCatching {
+        readableDatabase.rawQuery(
+            "SELECT id, callsign, total_xp, matches_played, wins, kills, best_solo_wave, updated_at_ms FROM player_profile WHERE id = 1",
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                PlayerProfileRecord(
+                    id = cursor.getInt(0),
+                    callsign = cursor.getString(1),
+                    totalXp = cursor.getLong(2),
+                    matchesPlayed = cursor.getInt(3),
+                    wins = cursor.getInt(4),
+                    kills = cursor.getInt(5),
+                    bestSoloWave = cursor.getInt(6),
+                    updatedAtMs = cursor.getLong(7),
+                )
+            } else {
+                PlayerProfileRecord()
+            }
+        }
+    }.onFailure { err ->
+        ArmaxLogger.e("DB", "Failed reading player_profile", err)
+    }.getOrDefault(PlayerProfileRecord())
+
+    fun updateCallsign(callsign: String): PlayerProfileRecord {
+        val clean = callsign.trim().take(16).ifBlank { "MYTH_OP" }
+        runCatching {
+            val values = ContentValues().apply {
+                put("callsign", clean)
+                put("updated_at_ms", System.currentTimeMillis())
+            }
+            writableDatabase.update("player_profile", values, "id = ?", arrayOf("1"))
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed updating callsign", err)
+        }
+        return getOrCreateProfile()
+    }
+
+    fun recordMatch(record: MatchHistoryRecord, xpEarned: Long = 0L) {
+        runCatching {
+            val db = writableDatabase
+            val cv = ContentValues().apply {
+                put("mode_code", record.modeCode)
+                put("outcome", record.outcome)
+                put("score", record.score)
+                put("kills", record.kills)
+                put("deaths", record.deaths)
+                put("duration_sec", record.durationSec)
+                put("played_at_ms", record.playedAtMs)
+            }
+            db.insert("match_history", null, cv)
+
+            val profile = getOrCreateProfile()
+            val update = ContentValues().apply {
+                put("total_xp", profile.totalXp + xpEarned.coerceAtLeast(0L))
+                put("matches_played", profile.matchesPlayed + 1)
+                put("wins", profile.wins + if (record.outcome.equals("VICTORY", ignoreCase = true)) 1 else 0)
+                put("kills", profile.kills + record.kills)
+                put("updated_at_ms", System.currentTimeMillis())
+            }
+            db.update("player_profile", update, "id = ?", arrayOf("1"))
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed recording match history", err)
+        }
+    }
+
+    fun recentMatches(limit: Int = 10): List<MatchHistoryRecord> = runCatching {
+        val list = mutableListOf<MatchHistoryRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, mode_code, outcome, score, kills, deaths, duration_sec, played_at_ms FROM match_history ORDER BY played_at_ms DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list += MatchHistoryRecord(
+                    id = cursor.getLong(0),
+                    modeCode = cursor.getString(1),
+                    outcome = cursor.getString(2),
+                    score = cursor.getInt(3),
+                    kills = cursor.getInt(4),
+                    deaths = cursor.getInt(5),
+                    durationSec = cursor.getInt(6),
+                    playedAtMs = cursor.getLong(7),
+                )
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    fun saveLoadoutPreset(name: String, build: BlasterBuild) {
+        runCatching {
+            val cv = ContentValues().apply {
+                put("name", name.trim().take(24).ifBlank { "Custom" })
+                put("frame_id", build.frameId)
+                put("build_json", json.encodeToString(build))
+                put("is_active", 1)
+                put("updated_at_ms", System.currentTimeMillis())
+            }
+            writableDatabase.insert("blaster_loadouts", null, cv)
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed saving blaster loadout preset", err)
+        }
+    }
+
+    fun recordCustomAsset(assetType: String, displayName: String, localPath: String, sizeBytes: Long) {
+        runCatching {
+            val cv = ContentValues().apply {
+                put("asset_type", assetType)
+                put("display_name", displayName)
+                put("local_path", localPath)
+                put("size_bytes", sizeBytes)
+                put("imported_at_ms", System.currentTimeMillis())
+            }
+            writableDatabase.insert("custom_assets", null, cv)
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed recording custom asset", err)
+        }
+    }
+
+    fun customAssetCount(): Int = runCatching {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM custom_assets", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }.getOrDefault(0)
+
+    companion object {
+        const val DATABASE_NAME = "armax_local.db"
+        const val DATABASE_VERSION = 1
+    }
+}
