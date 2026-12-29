@@ -51,6 +51,10 @@ class ArmaxCameraGlRenderer(
     private var uTexMatrixLoc = -1
     private var uDimFactorLoc = -1
     private var uZoomLoc = -1
+    private var uScopeBlendLoc = -1
+    private var uBlurQualityLoc = -1
+    private var uScopeTintLoc = -1
+    private var uVignetteStrengthLoc = -1
     private var uCameraTexLoc = -1
 
     private var surfaceTexture: SurfaceTexture? = null
@@ -62,6 +66,21 @@ class ArmaxCameraGlRenderer(
 
     @Volatile
     var dimFactor: Float = 1.0f
+
+    @Volatile
+    var blurQuality: Int = 0 // 0=OFF (LOW/OPPO F11), 1=4-tap (BALANCED), 2=8-tap (HIGH/iQOO Z10x)
+
+    @Volatile
+    var vignetteStrength: Float = 0.0f
+
+    @Volatile
+    var scopeTintR: Float = 0.0f
+
+    @Volatile
+    var scopeTintG: Float = 0.0f
+
+    @Volatile
+    var scopeTintB: Float = 0.0f
 
     @Volatile
     var show3dWeapon: Boolean = true
@@ -109,6 +128,10 @@ class ArmaxCameraGlRenderer(
         uTexMatrixLoc = GLES30.glGetUniformLocation(programId, "uTexMatrix")
         uDimFactorLoc = GLES30.glGetUniformLocation(programId, "uDimFactor")
         uZoomLoc = GLES30.glGetUniformLocation(programId, "uZoom")
+        uScopeBlendLoc = GLES30.glGetUniformLocation(programId, "uScopeBlend")
+        uBlurQualityLoc = GLES30.glGetUniformLocation(programId, "uBlurQuality")
+        uScopeTintLoc = GLES30.glGetUniformLocation(programId, "uScopeTint")
+        uVignetteStrengthLoc = GLES30.glGetUniformLocation(programId, "uVignetteStrength")
         uCameraTexLoc = GLES30.glGetUniformLocation(programId, "uCameraTex")
 
         val textures = IntArray(1)
@@ -155,7 +178,7 @@ class ArmaxCameraGlRenderer(
         }
         if (programId == 0 || textureId == 0) return
 
-        // Pass 1: Zero-copy CameraX OES background
+        // Pass 1: Zero-copy CameraX OES background with optical zoom, adaptive blur, tint & vignette
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glUseProgram(programId)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -163,7 +186,11 @@ class ArmaxCameraGlRenderer(
         GLES30.glUniform1i(uCameraTexLoc, 0)
         GLES30.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
         GLES30.glUniform1f(uDimFactorLoc, dimFactor.coerceIn(0.15f, 1.0f))
-        GLES30.glUniform1f(uZoomLoc, scopeZoom.coerceIn(1.0f, 8.0f))
+        GLES30.glUniform1f(uZoomLoc, scopeZoom.coerceIn(1.0f, 10.0f))
+        if (uScopeBlendLoc >= 0) GLES30.glUniform1f(uScopeBlendLoc, adsBlend.coerceIn(0f, 1f))
+        if (uBlurQualityLoc >= 0) GLES30.glUniform1i(uBlurQualityLoc, blurQuality.coerceIn(0, 2))
+        if (uScopeTintLoc >= 0) GLES30.glUniform3f(uScopeTintLoc, scopeTintR, scopeTintG, scopeTintB)
+        if (uVignetteStrengthLoc >= 0) GLES30.glUniform1f(uVignetteStrengthLoc, vignetteStrength.coerceIn(0f, 0.96f))
 
         vertexBuffer.position(0)
         GLES30.glEnableVertexAttribArray(0)
@@ -178,8 +205,8 @@ class ArmaxCameraGlRenderer(
         GLES30.glDisableVertexAttribArray(0)
         GLES30.glDisableVertexAttribArray(1)
 
-        // Pass 2: First-person 3D weapon with idle bob, fire kick, reload dip/roll & switch lower/raise
-        if (show3dWeapon && adsBlend < 0.85f) {
+        // Pass 2: First-person 3D weapon (fades out once optic glass fills viewport)
+        if (show3dWeapon && adsBlend < 0.72f) {
             GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
             val hipX = 0.62f
             val hipY = -0.46f
@@ -237,12 +264,36 @@ precision mediump float;
 uniform samplerExternalOES uCameraTex;
 uniform float uDimFactor;
 uniform float uZoom;
+uniform float uScopeBlend;
+uniform int uBlurQuality;
+uniform vec3 uScopeTint;
+uniform float uVignetteStrength;
 in vec2 vTexCoord;
 out vec4 fragColor;
 void main() {
-    vec2 centered = (vTexCoord - 0.5) / max(uZoom, 1.0) + 0.5;
-    vec3 color = texture(uCameraTex, clamp(centered, 0.0, 1.0)).rgb;
-    fragColor = vec4(color * uDimFactor, 1.0);
+    vec2 centered = clamp((vTexCoord - 0.5) / max(uZoom, 1.0) + 0.5, 0.0, 1.0);
+    vec3 color = texture(uCameraTex, centered).rgb;
+    float dist = length((vTexCoord - 0.5) * vec2(1.45, 1.0));
+    float blend = clamp(uScopeBlend, 0.0, 1.0);
+    if (blend > 0.02 && uBlurQuality > 0) {
+        float edgeMask = smoothstep(0.32, 0.68, dist) * blend;
+        if (edgeMask > 0.01) {
+            float r = (0.008 / max(uZoom * 0.45, 1.0)) * edgeMask;
+            vec3 b = (
+                texture(uCameraTex, clamp(centered + vec2(r, 0.0), 0.0, 1.0)).rgb +
+                texture(uCameraTex, clamp(centered - vec2(r, 0.0), 0.0, 1.0)).rgb +
+                texture(uCameraTex, clamp(centered + vec2(0.0, r), 0.0, 1.0)).rgb +
+                texture(uCameraTex, clamp(centered - vec2(0.0, r), 0.0, 1.0)).rgb
+            ) * 0.25;
+            color = mix(color, b, edgeMask * 0.72);
+        }
+    }
+    if (blend > 0.02) {
+        float innerGlass = (1.0 - smoothstep(0.30, 0.62, dist)) * blend;
+        color = color + uScopeTint * innerGlass * 0.55;
+    }
+    float vig = 1.0 - smoothstep(0.30, 0.78, dist) * clamp(uVignetteStrength, 0.0, 0.96) * blend;
+    fragColor = vec4(color * uDimFactor * vig, 1.0);
 }"""
     }
 }

@@ -4,13 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Slider
@@ -25,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +43,12 @@ import com.promyth74.armax.core.common.AssetSecurityValidator
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.data.ArmaxSettings
+import com.promyth74.armax.core.game.AdsControlMode
+import com.promyth74.armax.core.game.ReticleColorPreset
+import com.promyth74.armax.core.game.ReticleStyle
+import com.promyth74.armax.core.game.ScopeCatalog
+import com.promyth74.armax.core.game.ScopeSkinTheme
+import com.promyth74.armax.core.game.ScopeTier
 import com.promyth74.armax.core.theme.ArmaxColors
 
 private enum class SettingsTab(val label: String) {
@@ -47,6 +61,7 @@ private enum class SettingsTab(val label: String) {
     ABOUT("ABOUT"),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: ArmaxSettings,
@@ -117,7 +132,7 @@ fun SettingsScreen(
             )
         }
 
-        // Right detail pane
+        // Right detail pane (scrollable for rich landscape scope & controls customization)
         Column(
             modifier = Modifier
                 .weight(0.76f)
@@ -125,6 +140,7 @@ fun SettingsScreen(
                 .clip(RoundedCornerShape(4.dp))
                 .background(ArmaxColors.Carbon.copy(alpha = 0.92f))
                 .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -181,13 +197,129 @@ fun SettingsScreen(
                     ) { onUpdateSettings(settings.copy(reducedFlashEnabled = it)) }
                 }
                 SettingsTab.CONTROLS -> {
+                    Text("ADS CONTROL MODE", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AdsControlMode.entries.forEach { mode ->
+                            val active = settings.adsControlMode == mode
+                            Text(
+                                text = mode.label,
+                                color = if (active) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (active) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable { onUpdateSettings(settings.copy(adsControlMode = mode)) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = when (settings.adsControlMode) {
+                            AdsControlMode.TAP -> "Tap ADS once to scope in, tap again to exit."
+                            AdsControlMode.HOLD -> "Hold ADS button to stay scoped; release to return to hip-fire."
+                            AdsControlMode.HYBRID -> "Quick tap toggles ADS; press-and-hold exits on release."
+                        },
+                        color = ArmaxColors.TextSecondary,
+                        fontSize = 9.sp,
+                    )
+                    ToggleRow(
+                        title = "SCOPE PERIPHERAL BLUR",
+                        subtitle = "4-tap on BALANCED, 8-tap on HIGH (iQOO Z10x); auto-disabled on LOW (OPPO F11).",
+                        checked = settings.scopeBlurEnabled,
+                    ) { onUpdateSettings(settings.copy(scopeBlurEnabled = it)) }
+
+                    Text("SCOPE & RETICLE CUSTOMIZATION", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val isAuto = settings.reticleStyle == null
+                        Text(
+                            text = "AUTO",
+                            color = if (isAuto) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (isAuto) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                .clickable { onUpdateSettings(settings.copy(reticleStyle = null)) }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                        ReticleStyle.entries.forEach { st ->
+                            val on = settings.reticleStyle == st
+                            Text(
+                                text = st.label,
+                                color = if (on) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                    .clickable { onUpdateSettings(settings.copy(reticleStyle = st)) }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    Text("RETICLE COLOUR", color = ArmaxColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ReticleColorPreset.entries.forEach { preset ->
+                            val on = settings.reticleColor == preset
+                            Box(
+                                modifier = Modifier
+                                    .size(if (on) 24.dp else 20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.argb))
+                                    .border(if (on) 2.dp else 1.dp, if (on) Color.White else ArmaxColors.SurfaceBorder, CircleShape)
+                                    .clickable { onUpdateSettings(settings.copy(reticleColor = preset)) },
+                            )
+                        }
+                        Text(settings.reticleColor.label, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    SliderRow("RETICLE SIZE", settings.reticleSize, 0.6f..1.6f) {
+                        onUpdateSettings(settings.copy(reticleSize = it))
+                    }
+                    SliderRow("SCOPE BRIGHTNESS", settings.scopeBrightness, 0.4f..1.4f) {
+                        onUpdateSettings(settings.copy(scopeBrightness = it))
+                    }
+
+                    Text("SCOPE HOUSING SKIN", color = ArmaxColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ScopeSkinTheme.entries.forEach { skin ->
+                            val on = settings.scopeSkin == skin
+                            Text(
+                                text = skin.label,
+                                color = if (on) ArmaxColors.Obsidian else Color(skin.accentArgb),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (on) Color(skin.accentArgb) else Color(skin.housingArgb))
+                                    .border(1.dp, Color(skin.accentArgb).copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                                    .clickable { onUpdateSettings(settings.copy(scopeSkin = skin)) }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    Text("BASE SENSITIVITY", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     SliderRow("GYROSCOPE / IMU SENSITIVITY", settings.gyroSensitivity) {
                         onUpdateSettings(settings.copy(gyroSensitivity = it))
                     }
-                    SliderRow("ADS / SCOPE SENSITIVITY", settings.adsSensitivity) {
+                    SliderRow("ADS MASTER SENSITIVITY", settings.adsSensitivity) {
                         onUpdateSettings(settings.copy(adsSensitivity = it))
                     }
-                    Text("HUD Preset: ${settings.hudPreset.label} (Full drag/scale editor scheduled for Phase 3)", color = ArmaxColors.Cyan, fontSize = 11.sp)
+
+                    Text("PER-SCOPE SENSITIVITY (BGMI / FREE FIRE CURVES)", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    ScopeCatalog.definitions.filter { it.tier != ScopeTier.IRON }.forEach { def ->
+                        val cur = settings.scopeSensitivities[def.tier.name] ?: def.defaultSensitivityScale
+                        SliderRow("${def.displayName.uppercase()} (${def.maxZoom}x)", cur, 0.08f..1.5f) { newVal ->
+                            val updated = settings.scopeSensitivities.toMutableMap().apply {
+                                put(def.tier.name, newVal)
+                            }
+                            onUpdateSettings(settings.copy(scopeSensitivities = updated))
+                        }
+                    }
+                    Text("HUD Preset: ${settings.hudPreset.label}", color = ArmaxColors.TextMuted, fontSize = 10.sp)
                 }
                 SettingsTab.AR_TRACKING -> {
                     Text("AR BACKEND MODE", color = ArmaxColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -366,16 +498,21 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChang
 }
 
 @Composable
-private fun SliderRow(label: String, value: Float, onValueChange: (Float) -> Unit) {
+private fun SliderRow(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1.5f,
+    onValueChange: (Float) -> Unit,
+) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text("${(value * 100).toInt()}%", color = ArmaxColors.Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Slider(
-            value = value,
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
-            valueRange = 0f..1.5f,
+            valueRange = valueRange,
             colors = SliderDefaults.colors(thumbColor = ArmaxColors.Amber, activeTrackColor = ArmaxColors.Amber),
         )
     }

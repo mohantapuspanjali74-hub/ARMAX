@@ -115,6 +115,15 @@ ARMAX/
 
 ---
 
+## Advanced Scope & Aiming System (`0.8.0-advanced-scope-system`)
+
+- **11 Real Scopes & Optics:** `Iron`, `Red Dot` (1.25x), `Holographic` (1.5x), `2x`, `3x`, `4x`, `6x` variable (3–6x), `8x` variable (4–8x), `Apex 10x Sniper` variable (5–10x), `ARX Cyber Optic` (1.5–4.5x), and `Ion Visor` (2–6x) with weapon-category compatibility enforcement (`computeEffectiveStats` + workshop filter).
+- **Camera-Space Magnification & Adaptive Blur:** Zero-copy GLES 3.0 `camera_oes.frag` crop magnification up to `10x` with `uBlurQuality` (`0` OFF on `LOW`/OPPO F11, `1` 4-tap on `BALANCED`, `2` 8-tap on `HIGH`/iQOO Z10x), inner glass tint, and optical tube vignette.
+- **Custom Reticles, Skins & Controls:** 6 reticle styles (`DOT`, `CROSS`, `CHEVRON`, `RING_DOT`, `MIL_DOT`, `CYBER_HEX`), 6 colours, size & brightness sliders, 6 housing skins, `TAP`/`HOLD`/`HYBRID` ADS modes, variable zoom stepper pill, `SCOPE_IN`/`SCOPE_OUT`/`SCOPE_ZOOM_TICK` PCM audio, and per-scope sensitivity curves persisted in DataStore.
+- **Exact Scoped Hit Registration:** `TrackedPersonPose.magnifiedForZoom()` aligns MediaPipe pose skeletons, hitboxes, and `CombatHitResolver.resolveShot()` with the exact GLSL camera magnification crop.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

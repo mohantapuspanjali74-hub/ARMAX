@@ -44,6 +44,7 @@ import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.game.AttachmentSlot
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.BuildShareCodec
+import com.promyth74.armax.core.game.ScopeCatalog
 import com.promyth74.armax.core.game.WeaponCatalog
 import com.promyth74.armax.core.game.WeaponCategory
 import com.promyth74.armax.core.game.WeaponMaterialPreset
@@ -210,7 +211,14 @@ fun BlasterBuilderScreen(
                             }
                         }
                     }
-                    val slotParts = WeaponCatalog.attachmentsForSlot(selectedSlot)
+                    val slotParts = if (selectedSlot == AttachmentSlot.OPTIC) {
+                        WeaponCatalog.attachmentsForSlot(selectedSlot).filter { att ->
+                            val tier = att.scopeTier ?: return@filter true
+                            ScopeCatalog.isCompatible(tier, activeWeapon.category)
+                        }
+                    } else {
+                        WeaponCatalog.attachmentsForSlot(selectedSlot)
+                    }
                     val equippedId = build.attachments[selectedSlot]
                     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         item {

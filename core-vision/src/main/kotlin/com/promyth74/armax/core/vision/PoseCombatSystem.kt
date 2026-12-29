@@ -139,7 +139,36 @@ data class TrackedPersonPose(
     val torsoMedianHue: Float? = null,
     val lastSeenMs: Long = 0L,
     val ageFrames: Int = 1,
-)
+) {
+    /**
+     * Transforms raw camera-space landmarks and hitboxes into magnified scoped screen coordinates
+     * matching the exact GLSL camera crop `centered = (vTexCoord - 0.5) / uZoom + 0.5`.
+     */
+    fun magnifiedForZoom(activeZoom: Float): TrackedPersonPose {
+        val z = activeZoom.coerceAtLeast(1.0f)
+        if (z <= 1.001f) return this
+        fun mx(x: Float) = (x - 0.5f) * z + 0.5f
+        fun my(y: Float) = (y - 0.5f) * z + 0.5f
+        val newLandmarks = landmarks.map { it.copy(x = mx(it.x), y = my(it.y)) }
+        val r = regions
+        val newRegions = BodyRegions(
+            head = r.head?.let { it.copy(centerX = mx(it.centerX), centerY = my(it.centerY), radius = it.radius * z) },
+            shoulders = r.shoulders?.let { it.copy(ax = mx(it.ax), ay = my(it.ay), bx = mx(it.bx), by = my(it.by)) },
+            hips = r.hips?.let { it.copy(ax = mx(it.ax), ay = my(it.ay), bx = mx(it.bx), by = my(it.by)) },
+            torsoPolygon = r.torsoPolygon.map { PosePoint(mx(it.x), my(it.y)) },
+            limbSegments = r.limbSegments.map { it.copy(ax = mx(it.ax), ay = my(it.ay), bx = mx(it.bx), by = my(it.by)) },
+            boundingBox = PoseRect(
+                left = mx(r.boundingBox.left),
+                top = my(r.boundingBox.top),
+                right = mx(r.boundingBox.right),
+                bottom = my(r.boundingBox.bottom),
+            ),
+            overallConfidence = r.overallConfidence,
+            trackingSpace = r.trackingSpace,
+        )
+        return copy(landmarks = newLandmarks, regions = newRegions)
+    }
+}
 
 data class PosePipelineSnapshot(
     val status: PoseEngineStatus = PoseEngineStatus.IDLE,

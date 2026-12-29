@@ -326,6 +326,11 @@ private fun ArmaxAppShell(
             onExit = { navigateBack() },
             blasterBuild = activeBuild,
             sfxVolume = (settings.sfxVolume * settings.masterVolume).coerceIn(0f, 1f),
+            adsControlMode = settings.adsControlMode,
+            scopeCustomization = settings.toScopeCustomization(),
+            adsSensitivity = settings.adsSensitivity,
+            gyroSensitivity = settings.gyroSensitivity,
+            scopeSensitivities = settings.scopeSensitivities,
         )
         else -> {
             TacticalTopoBackground {

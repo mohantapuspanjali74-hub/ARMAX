@@ -68,9 +68,15 @@ enum class AttachmentSlot(val label: String) {
 enum class ScopeTier(val label: String, val zoomFactor: Float, val defaultSensitivityScale: Float) {
     IRON("IRON", 1.0f, 1.0f),
     RED_DOT("RED DOT", 1.25f, 0.85f),
-    SCOPE_2X("HOLO 2X", 2.0f, 0.65f),
-    SCOPE_4X("SCOPE 4X", 4.0f, 0.42f),
-    SCOPE_8X("SCOPE 8X", 8.0f, 0.24f),
+    HOLO("HOLO", 1.5f, 0.80f),
+    SCOPE_2X("2X", 2.0f, 0.65f),
+    SCOPE_3X("3X", 3.0f, 0.50f),
+    SCOPE_4X("4X", 4.0f, 0.38f),
+    SCOPE_6X("6X", 6.0f, 0.28f),
+    SCOPE_8X("8X", 8.0f, 0.20f),
+    SNIPER("SNIPER 10X", 10.0f, 0.15f),
+    CYBER_PULSE("CYBER", 3.0f, 0.48f),
+    THERMAL_MONO("ION VISOR", 4.0f, 0.36f),
 }
 
 @Serializable
@@ -759,11 +765,17 @@ object WeaponCatalog {
         BlasterAttachment("body_pulse", AttachmentSlot.BODY, "Pulse Frame G", "models/blasterG.glb", rpmDelta = 25, reloadDeltaSec = -0.10f, stabilityDelta = 0.03f, summary = "+25 RPM"),
         BlasterAttachment("body_recon", AttachmentSlot.BODY, "Recon Shell L", "models/blasterL.glb", rangeDeltaMeters = 12, spreadMultiplier = 0.94f, summary = "+12m RNG"),
 
-        // OPTICS (Red Dot / Holo / 4x / 8x)
-        BlasterAttachment("opt_red_dot", AttachmentSlot.OPTIC, "Reflex Red Dot", "Scope_1.obj", adsSpeedDeltaMs = -10, spreadMultiplier = 0.95f, scopeTier = ScopeTier.RED_DOT, summary = "1.25x • -10ms"),
-        BlasterAttachment("opt_2x", AttachmentSlot.OPTIC, "Holographic 2x", "Scope_2.obj", rangeDeltaMeters = 10, stabilityDelta = 0.03f, scopeTier = ScopeTier.SCOPE_2X, summary = "2x • +10m"),
+        // OPTICS (Red Dot / Holo / 2x / 3x / 4x / 6x / 8x / Sniper 10x / Cyber / Ion Visor)
+        BlasterAttachment("opt_red_dot", AttachmentSlot.OPTIC, "Reflex Red Dot", "Scope_1.obj", adsSpeedDeltaMs = -10, spreadMultiplier = 0.95f, scopeTier = ScopeTier.RED_DOT, summary = "1.25x • -10ms ADS"),
+        BlasterAttachment("opt_holo", AttachmentSlot.OPTIC, "Holographic Sight", "Scope_1.obj", adsSpeedDeltaMs = -5, spreadMultiplier = 0.92f, stabilityDelta = 0.02f, scopeTier = ScopeTier.HOLO, summary = "1.5x • Holo Ring"),
+        BlasterAttachment("opt_2x", AttachmentSlot.OPTIC, "TAC 2x Optic", "Scope_2.obj", rangeDeltaMeters = 10, stabilityDelta = 0.03f, scopeTier = ScopeTier.SCOPE_2X, summary = "2x • +10m"),
+        BlasterAttachment("opt_3x", AttachmentSlot.OPTIC, "3x Tactical BDC", "Scope_2.obj", adsSpeedDeltaMs = 24, rangeDeltaMeters = 18, stabilityDelta = 0.04f, scopeTier = ScopeTier.SCOPE_3X, summary = "3x • +18m"),
         BlasterAttachment("opt_4x", AttachmentSlot.OPTIC, "Vanguard 4x Scope", "Scope_3.obj", adsSpeedDeltaMs = 45, rangeDeltaMeters = 25, stabilityDelta = 0.04f, scopeTier = ScopeTier.SCOPE_4X, summary = "4x • +25m"),
-        BlasterAttachment("opt_8x", AttachmentSlot.OPTIC, "Longbow 8x Scope", "Scope_3.obj", adsSpeedDeltaMs = 95, rangeDeltaMeters = 55, scopeTier = ScopeTier.SCOPE_8X, summary = "8x • +55m"),
+        BlasterAttachment("opt_6x", AttachmentSlot.OPTIC, "6x Variable Optic", "Scope_3.obj", adsSpeedDeltaMs = 70, rangeDeltaMeters = 40, stabilityDelta = 0.05f, scopeTier = ScopeTier.SCOPE_6X, summary = "3x–6x • +40m"),
+        BlasterAttachment("opt_8x", AttachmentSlot.OPTIC, "Longbow 8x Scope", "Scope_3.obj", adsSpeedDeltaMs = 95, rangeDeltaMeters = 55, scopeTier = ScopeTier.SCOPE_8X, summary = "4x–8x • +55m"),
+        BlasterAttachment("opt_sniper", AttachmentSlot.OPTIC, "Apex 10x Sniper", "Scope_3.obj", adsSpeedDeltaMs = 120, rangeDeltaMeters = 75, spreadMultiplier = 0.85f, scopeTier = ScopeTier.SNIPER, summary = "5x–10x • +75m"),
+        BlasterAttachment("opt_cyber", AttachmentSlot.OPTIC, "ARX Cyber Optic", "Scope_2.obj", adsSpeedDeltaMs = 28, rangeDeltaMeters = 28, stabilityDelta = 0.06f, scopeTier = ScopeTier.CYBER_PULSE, summary = "1.5x–4.5x • HUD"),
+        BlasterAttachment("opt_thermal", AttachmentSlot.OPTIC, "Ion Visor Optic", "Scope_3.obj", adsSpeedDeltaMs = 60, rangeDeltaMeters = 42, spreadMultiplier = 0.90f, scopeTier = ScopeTier.THERMAL_MONO, summary = "2x–6x • Visor"),
 
         // BARRELS / EMITTERS (all 5 CC0 Quaternius silencer/barrel meshes)
         BlasterAttachment("em_suppressor", AttachmentSlot.EMITTER, "Whisper Suppressor", "Silencer_1.obj", recoilMultiplier = 0.88f, rangeDeltaMeters = -5, stabilityDelta = 0.05f, summary = "-12% RCL"),
@@ -852,6 +864,7 @@ object WeaponCatalog {
             if (slot !in weapon.compatibleSlots) continue
             val att = attachmentById(attachmentId) ?: continue
             if (att.slot != slot) continue
+            if (att.scopeTier != null && !ScopeCatalog.isCompatible(att.scopeTier, weapon.category)) continue
             damage += att.damageDelta
             rpm += att.rpmDelta
             mag += att.magDelta

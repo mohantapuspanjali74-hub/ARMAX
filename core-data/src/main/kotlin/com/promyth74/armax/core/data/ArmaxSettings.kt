@@ -9,7 +9,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.game.AdsControlMode
 import com.promyth74.armax.core.game.BlasterBuild
+import com.promyth74.armax.core.game.ReticleColorPreset
+import com.promyth74.armax.core.game.ReticleStyle
+import com.promyth74.armax.core.game.ScopeCatalog
+import com.promyth74.armax.core.game.ScopeCustomization
+import com.promyth74.armax.core.game.ScopeSkinTheme
 import com.promyth74.armax.core.game.TeamSide
 import com.promyth74.armax.core.game.WeaponCatalog
 import kotlinx.coroutines.flow.first
@@ -46,10 +52,27 @@ data class ArmaxSettings(
     val hapticsEnabled: Boolean = true,
     val gyroSensitivity: Float = 1.0f,
     val adsSensitivity: Float = 0.75f,
+    val adsControlMode: AdsControlMode = AdsControlMode.TAP,
+    val scopeBlurEnabled: Boolean = true,
+    val reticleStyle: ReticleStyle? = null,
+    val reticleColor: ReticleColorPreset = ReticleColorPreset.CYAN,
+    val reticleSize: Float = 1.0f,
+    val scopeSkin: ScopeSkinTheme = ScopeSkinTheme.TACTICAL_DARK,
+    val scopeBrightness: Float = 1.0f,
+    val scopeSensitivities: Map<String, Float> = ScopeCatalog.defaultSensitivities(),
     val hudPreset: HudPreset = HudPreset.TWO_FINGER,
     val callsign: String = "MYTH_OP",
     val safetyAccepted: Boolean = false,
-)
+) {
+    fun toScopeCustomization(): ScopeCustomization = ScopeCustomization(
+        reticleStyle = reticleStyle,
+        reticleColor = reticleColor,
+        reticleSize = reticleSize.coerceIn(0.6f, 1.6f),
+        scopeSkin = scopeSkin,
+        brightness = scopeBrightness.coerceIn(0.4f, 1.4f),
+        blurEnabled = scopeBlurEnabled,
+    )
+}
 
 interface ArmaxSettingsStore {
     suspend fun readSettings(): ArmaxSettings
@@ -89,6 +112,14 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val GYRO_SENS = floatPreferencesKey("gyro_sensitivity")
         val ADS_SENS = floatPreferencesKey("ads_sensitivity")
+        val ADS_MODE = stringPreferencesKey("ads_control_mode")
+        val SCOPE_BLUR = booleanPreferencesKey("scope_blur_enabled")
+        val RETICLE_STYLE = stringPreferencesKey("reticle_style")
+        val RETICLE_COLOR = stringPreferencesKey("reticle_color")
+        val RETICLE_SIZE = floatPreferencesKey("reticle_size")
+        val SCOPE_SKIN = stringPreferencesKey("scope_skin")
+        val SCOPE_BRIGHTNESS = floatPreferencesKey("scope_brightness")
+        val SCOPE_SENS_JSON = stringPreferencesKey("scope_sensitivities_json")
         val HUD_PRESET = stringPreferencesKey("hud_preset")
         val CALLSIGN = stringPreferencesKey("callsign")
         val SAFETY_ACCEPTED = booleanPreferencesKey("safety_accepted")
@@ -101,6 +132,16 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
             val presetName = prefs[Keys.HUD_PRESET]
             val arModeName = prefs[Keys.AR_MODE]
             val teamName = prefs[Keys.PLAYER_TEAM]
+            val adsModeName = prefs[Keys.ADS_MODE]
+            val reticleStyleName = prefs[Keys.RETICLE_STYLE]
+            val reticleColorName = prefs[Keys.RETICLE_COLOR]
+            val scopeSkinName = prefs[Keys.SCOPE_SKIN]
+            val sensMap = prefs[Keys.SCOPE_SENS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, Float>>(raw) }.getOrNull()
+            }?.let { saved ->
+                ScopeCatalog.defaultSensitivities() + saved
+            } ?: ScopeCatalog.defaultSensitivities()
+
             ArmaxSettings(
                 autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
                 qualityProfile = QualityProfile.entries.firstOrNull { it.name == profileName } ?: QualityProfile.BALANCED,
@@ -121,6 +162,14 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
                 gyroSensitivity = prefs[Keys.GYRO_SENS] ?: 1.0f,
                 adsSensitivity = prefs[Keys.ADS_SENS] ?: 0.75f,
+                adsControlMode = AdsControlMode.entries.firstOrNull { it.name == adsModeName } ?: AdsControlMode.TAP,
+                scopeBlurEnabled = prefs[Keys.SCOPE_BLUR] ?: true,
+                reticleStyle = ReticleStyle.entries.firstOrNull { it.name == reticleStyleName },
+                reticleColor = ReticleColorPreset.entries.firstOrNull { it.name == reticleColorName } ?: ReticleColorPreset.CYAN,
+                reticleSize = (prefs[Keys.RETICLE_SIZE] ?: 1.0f).coerceIn(0.6f, 1.6f),
+                scopeSkin = ScopeSkinTheme.entries.firstOrNull { it.name == scopeSkinName } ?: ScopeSkinTheme.TACTICAL_DARK,
+                scopeBrightness = (prefs[Keys.SCOPE_BRIGHTNESS] ?: 1.0f).coerceIn(0.4f, 1.4f),
+                scopeSensitivities = sensMap,
                 hudPreset = HudPreset.entries.firstOrNull { it.name == presetName } ?: HudPreset.TWO_FINGER,
                 callsign = prefs[Keys.CALLSIGN]?.take(16)?.ifBlank { "MYTH_OP" } ?: "MYTH_OP",
                 safetyAccepted = prefs[Keys.SAFETY_ACCEPTED] ?: false,
@@ -132,6 +181,7 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
 
     override suspend fun writeSettings(settings: ArmaxSettings) {
         runCatching {
+            val encodedSens = json.encodeToString(settings.scopeSensitivities)
             context.armaxDataStore.edit { prefs ->
                 prefs[Keys.AUTO_QUALITY] = settings.autoQualityEnabled
                 prefs[Keys.QUALITY_PROFILE] = settings.qualityProfile.name
@@ -152,6 +202,14 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.HAPTICS] = settings.hapticsEnabled
                 prefs[Keys.GYRO_SENS] = settings.gyroSensitivity.coerceIn(0.1f, 2.0f)
                 prefs[Keys.ADS_SENS] = settings.adsSensitivity.coerceIn(0.1f, 2.0f)
+                prefs[Keys.ADS_MODE] = settings.adsControlMode.name
+                prefs[Keys.SCOPE_BLUR] = settings.scopeBlurEnabled
+                prefs[Keys.RETICLE_STYLE] = settings.reticleStyle?.name ?: "AUTO"
+                prefs[Keys.RETICLE_COLOR] = settings.reticleColor.name
+                prefs[Keys.RETICLE_SIZE] = settings.reticleSize.coerceIn(0.6f, 1.6f)
+                prefs[Keys.SCOPE_SKIN] = settings.scopeSkin.name
+                prefs[Keys.SCOPE_BRIGHTNESS] = settings.scopeBrightness.coerceIn(0.4f, 1.4f)
+                prefs[Keys.SCOPE_SENS_JSON] = encodedSens
                 prefs[Keys.HUD_PRESET] = settings.hudPreset.name
                 prefs[Keys.CALLSIGN] = settings.callsign.trim().take(16).ifBlank { "MYTH_OP" }
                 prefs[Keys.SAFETY_ACCEPTED] = settings.safetyAccepted

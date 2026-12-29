@@ -33,6 +33,9 @@ enum class SfxCue {
     HEADSHOT_PING,
     TAG_ELIMINATED,
     HEAL_COMPLETE,
+    SCOPE_IN,
+    SCOPE_OUT,
+    SCOPE_ZOOM_TICK,
     UI_TAP,
 }
 
@@ -115,6 +118,8 @@ class ProceduralSoundPoolEngine(
                 SfxCue.RELOAD, SfxCue.TAG_ELIMINATED -> 0.22f
                 SfxCue.FIRE_RIFLE, SfxCue.FIRE_HEAVY, SfxCue.FIRE_PLASMA -> 0.14f
                 SfxCue.FIRE_SMG, SfxCue.FIRE_PISTOL, SfxCue.FIRE_ENERGY, SfxCue.FIRE_LASER -> 0.10f
+                SfxCue.SCOPE_IN, SfxCue.SCOPE_OUT -> 0.09f
+                SfxCue.SCOPE_ZOOM_TICK -> 0.05f
                 else -> 0.08f
             }
             val len = (durSec * sr).toInt().coerceAtLeast(128)
@@ -148,6 +153,9 @@ class ProceduralSoundPoolEngine(
                         sin(2f * PI.toFloat() * note * t) * exp(-14f * t) * 0.6f
                     }
                     SfxCue.HEAL_COMPLETE -> sin(2f * PI.toFloat() * (520f + 360f * t) * t) * exp(-18f * t) * 0.45f
+                    SfxCue.SCOPE_IN -> (sin(2f * PI.toFloat() * (420f + 540f * t) * t) * 0.42f + noise * 0.12f) * exp(-34f * t)
+                    SfxCue.SCOPE_OUT -> (sin(2f * PI.toFloat() * (680f - 360f * t) * t) * 0.36f + noise * 0.10f) * exp(-36f * t)
+                    SfxCue.SCOPE_ZOOM_TICK -> sin(2f * PI.toFloat() * 1240f * t) * exp(-95f * t) * 0.40f
                     SfxCue.UI_TAP -> sin(2f * PI.toFloat() * 880f * t) * exp(-70f * t) * 0.35f
                 }
                 out[i] = (sample.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()

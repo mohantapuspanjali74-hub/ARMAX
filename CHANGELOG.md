@@ -2,6 +2,21 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.8.0-advanced-scope-system] — 2026-12-29 (Prompt 8)
+
+### Added
+- **Scope & ADS Research (`docs/SCOPE_AND_AIMING_SYSTEM.md`):** Synthesized BGMI variable-zoom/sensitivity curves, Free Fire snappy ADS, and Light Wars AR real-camera optics into an original 11-scope specification with exact forward/inverse coordinate math.
+- **11-Scope Data-Driven System (`:core-game/ScopeSystem.kt`, `WeaponCatalog.kt`):** Added `HOLO` (1.5x), `SCOPE_3X`, `SCOPE_6X` (3–6x), `SNIPER` (5–10x), `CYBER_PULSE` (1.5–4.5x), and `THERMAL_MONO` (2–6x) alongside `IRON`, `RED_DOT`, `SCOPE_2X`, `SCOPE_4X`, and `SCOPE_8X`. Added `ReticleStyle` (6 shapes), `ReticleColorPreset` (6 colors), `ScopeSkinTheme` (6 skins), `AdsControlMode` (`TAP`/`HOLD`/`HYBRID`), `ScopeCustomization`, and `ScopeMath`. Enforced weapon-category compatibility inside both `WeaponCatalog.computeEffectiveStats` and `BlasterBuilderScreen`.
+- **Real Optical Camera-Space GLES 3.0 Shader (`shaders/camera/camera_oes.frag`, `:core-render`):** Upgraded zero-copy OES camera pass with magnification up to `10.0x`, `uScopeBlend`, adaptive peripheral blur (`uBlurQuality`: `0` OFF on `LOW`/OPPO F11, `1` 4-tap on `BALANCED`, `2` 8-tap on `HIGH`/iQOO Z10x), `uScopeTint`, and `uVignetteStrength`.
+- **Custom Optical Housings & Reticles (`:feature-hud/ScopeOverlayRenderer.kt`):** Draws open reflex frames, armored holo windows, circular tactical rings, full-screen matte sniper tubes with mil-dot stadia/glint arcs, and futuristic octagonal/hex telemetry scopes scaled by reticle size, brightness, color, skin, and adaptive quality.
+- **Scoped Combat & Exact Hit Registration (`:core-vision/PoseCombatSystem.kt`, `:feature-hud/UniversalArCombatScreen.kt`):** Added `TrackedPersonPose.magnifiedForZoom()` matching exact GLSL crop math so pose skeletons, hitboxes, and `CombatHitResolver.resolveShot()` stay pixel-aligned while scoped. Wired smooth ADS easing (`adsSpeedMs`), `TAP`/`HOLD`/`HYBRID` ADS gestures, variable zoom stepper pill, and scoped touch/gyro sensitivity curves.
+- **Scope Audio & DataStore Persistence (`:core-audio`, `:core-data`, `:feature-settings`):** Synthesized `SCOPE_IN`, `SCOPE_OUT`, and `SCOPE_ZOOM_TICK` offline PCM cues; persisted ADS mode, blur toggle, reticle style/color/size/brightness, scope skin, and JSON per-scope sensitivity map; added scrollable Controls tab with live sliders for all 10 optics.
+- **Unit Tests:** Added `ScopeSystemTest` (`:core-game`, 4 tests) and `ScopedHitRegistrationTest` (`:core-vision`, 1 test).
+
+### Verified
+- All module test suites (17 test classes, **42 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`118,937,304` bytes; verified all 5 scope uniforms inside packaged `assets/shaders/camera/camera_oes.frag`).
+- Note: Physical on-device optical zoom, touch/gyro feel, and OPPO F11 / iQOO Z10x FPS QA require attached hardware (0 ADB devices in this headless VM).
+
 ## [0.7.0-build-your-blaster] — 2026-12-29 (Prompt 7)
 
 ### Added

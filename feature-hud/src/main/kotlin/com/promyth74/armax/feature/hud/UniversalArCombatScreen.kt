@@ -4,8 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +58,7 @@ import com.promyth74.armax.core.camera.CameraXArmaxController
 import com.promyth74.armax.core.common.ArMode
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.game.AdsControlMode
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.CombatHitZone
 import com.promyth74.armax.core.game.CombatSessionEngine
@@ -64,6 +68,9 @@ import com.promyth74.armax.core.game.FireAttemptStatus
 import com.promyth74.armax.core.game.HitboxConfig
 import com.promyth74.armax.core.game.LifeState
 import com.promyth74.armax.core.game.LocalMatchAuthority
+import com.promyth74.armax.core.game.ScopeCatalog
+import com.promyth74.armax.core.game.ScopeCustomization
+import com.promyth74.armax.core.game.ScopeMath
 import com.promyth74.armax.core.game.ScopeTier
 import com.promyth74.armax.core.game.TeamSide
 import com.promyth74.armax.core.game.WeaponCatalog
@@ -118,6 +125,11 @@ fun UniversalArCombatScreen(
     onExit: () -> Unit,
     blasterBuild: BlasterBuild = BlasterBuild(WeaponCatalog.weapons.first().id),
     sfxVolume: Float = 0.85f,
+    adsControlMode: AdsControlMode = AdsControlMode.TAP,
+    scopeCustomization: ScopeCustomization = ScopeCustomization(),
+    adsSensitivity: Float = 0.75f,
+    gyroSensitivity: Float = 1.0f,
+    scopeSensitivities: Map<String, Float> = ScopeCatalog.defaultSensitivities(),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -162,6 +174,8 @@ fun UniversalArCombatScreen(
     var visionFrame by remember { mutableStateOf(ScreenSpaceVisionFrame()) }
     var score by remember { mutableIntStateOf(0) }
     var adsActive by remember { mutableStateOf(false) }
+    var adsBlend by remember { mutableFloatStateOf(0f) }
+    var zoomStepIdx by remember { mutableIntStateOf(0) }
 
     // FX & Authority Feedback
     var muzzleFlashAlpha by remember { mutableFloatStateOf(0f) }
@@ -192,9 +206,36 @@ fun UniversalArCombatScreen(
     val activeWeapon = combatEngine.activeWeapon
     val activeSkin = combatEngine.activeSkin
     val (activeStats, activeScope) = combatEngine.activeStatsAndScope
+    val scopeDef = ScopeCatalog.forTier(activeScope)
+    val safeZoomIdx = zoomStepIdx.coerceIn(0, (scopeDef.zoomSteps.size - 1).coerceAtLeast(0))
+    val targetZoom = scopeDef.zoomSteps.getOrElse(safeZoomIdx) { scopeDef.maxZoom }
+    val currentZoom = ScopeMath.effectiveZoom(targetZoom, adsBlend)
+    val perScopeSens = scopeSensitivities[activeScope.name] ?: scopeDef.defaultSensitivityScale
+    val activeTouchScale = ScopeMath.effectiveTouchSensitivity(adsSensitivity, perScopeSens, currentZoom, adsBlend)
+    val activeGyroScale = ScopeMath.effectiveGyroSensitivity(gyroSensitivity, perScopeSens, currentZoom, adsBlend)
     val activeSlot = combatEngine.activeSlot
     val secondaryWeapon = WeaponCatalog.weaponById(combatEngine.secondarySlot.build.frameId)
     val playerVitals = combatEngine.vitals
+
+    // Magnified pose landmarks matching the exact GLES optical crop `centered = (uv - 0.5) / uZoom + 0.5`
+    val magnifiedPeople = poseSnapshot.trackedPeople.map { it.magnifiedForZoom(currentZoom) }
+
+    fun setAdsTarget(enabled: Boolean) {
+        if (enabled == adsActive) return
+        adsActive = enabled
+        audioEngine.playSfx(if (enabled) SfxCue.SCOPE_IN else SfxCue.SCOPE_OUT, sfxVolume)
+    }
+
+    fun cycleVariableZoom() {
+        if (!scopeDef.isVariableZoom) return
+        zoomStepIdx = (safeZoomIdx + 1) % scopeDef.zoomSteps.size
+        audioEngine.playSfx(SfxCue.SCOPE_ZOOM_TICK, sfxVolume)
+    }
+
+    // Reset zoom step when switching weapons/optics
+    LaunchedEffect(activeScope) {
+        zoomStepIdx = 0
+    }
 
     fun mapSfx(id: WeaponSfxId): SfxCue = when (id) {
         WeaponSfxId.FIRE_RIFLE -> SfxCue.FIRE_RIFLE
@@ -215,8 +256,8 @@ fun UniversalArCombatScreen(
         damagePopups.add(DamagePopup(popupCounter, text, color, System.currentTimeMillis()))
     }
 
-    val effectiveFovH = (66f / if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
-    val effectiveFovV = (40f / if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.1f) else 1.0f)
+    val effectiveFovH = ScopeMath.effectiveFovDeg(66f, currentZoom)
+    val effectiveFovV = ScopeMath.effectiveFovDeg(40f, currentZoom)
     val projectedTargets = targets.map { t ->
         AngularTargetProjector.project(t, poseState.yawDeg, poseState.pitchDeg, effectiveFovH, effectiveFovV)
     }
@@ -246,12 +287,12 @@ fun UniversalArCombatScreen(
             shot.stats
         }
 
-        // Priority 1: 9-step offline MediaPipe Pose hit registration against live humans
-        if (poseSnapshot.trackedPeople.isNotEmpty()) {
+        // Priority 1: 9-step offline MediaPipe Pose hit registration in exact magnified screen space
+        if (magnifiedPeople.isNotEmpty()) {
             val hitEvent = hitResolver.resolveShot(
                 crosshairX = 0.5f,
                 crosshairY = 0.5f,
-                trackedPeople = poseSnapshot.trackedPeople,
+                trackedPeople = magnifiedPeople,
                 weaponStats = shotStats,
                 shooterId = "local",
                 shooterTeam = playerTeam,
@@ -360,12 +401,6 @@ fun UniversalArCombatScreen(
         poseEngine.updateHitboxConfig(hitboxConfig)
     }
 
-    LaunchedEffect(adsActive, activeScope) {
-        glViewRef?.arRenderer?.scopeZoom = if (adsActive) activeScope.zoomFactor.coerceAtLeast(1.25f) else 1.0f
-        glViewRef?.arRenderer?.dimFactor = if (adsActive && activeScope != ScopeTier.IRON) 0.92f else 1.0f
-        glViewRef?.arRenderer?.adsBlend = if (adsActive) 1.0f else 0.0f
-    }
-
     LaunchedEffect(blasterBuild, qualityProfile) {
         combatEngine.updateLoadout(blasterBuild)
         particleEngine.applyQualityProfile(qualityProfile)
@@ -386,12 +421,21 @@ fun UniversalArCombatScreen(
         }
     }
 
-    // 60 Hz UI animation, weapon timers, burst queue, particle physics & IMU loop
+    // 60 Hz UI animation, smooth ADS easing, weapon timers, burst queue, particle physics & IMU loop
     LaunchedEffect(Unit) {
         while (true) {
             val now = System.currentTimeMillis()
+            val dt = 0.016f
             poseState = imuProvider.currentPose()
-            val burstShot = combatEngine.tick(dtSec = 0.016f, nowMs = now, isAds = adsActive)
+            val targetBlend = if (adsActive) 1.0f else 0.0f
+            val adsStep = dt / (combatEngine.activeStatsAndScope.first.adsSpeedMs.coerceAtLeast(90) / 1000f)
+            adsBlend = when {
+                adsBlend < targetBlend -> (adsBlend + adsStep).coerceAtMost(1f)
+                adsBlend > targetBlend -> (adsBlend - adsStep * 1.15f).coerceAtLeast(0f)
+                else -> adsBlend
+            }
+
+            val burstShot = combatEngine.tick(dtSec = dt, nowMs = now, isAds = adsActive)
             if (burstShot != null && burstShot.status == FireAttemptStatus.FIRED) {
                 handleFiredShot(burstShot, now)
             }
@@ -403,15 +447,43 @@ fun UniversalArCombatScreen(
             if (damageVignetteAlpha > 0f) damageVignetteAlpha = (damageVignetteAlpha - 0.045f).coerceAtLeast(0f)
             if (recoilKick > 0f) recoilKick = (recoilKick - 0.12f).coerceAtLeast(0f)
             if (focusRingAlpha > 0f) focusRingAlpha = (focusRingAlpha - 0.04f).coerceAtLeast(0f)
+
+            val curScope = combatEngine.activeStatsAndScope.second
+            val curDef = ScopeCatalog.forTier(curScope)
+            val curZoomTarget = curDef.zoomSteps.getOrElse(zoomStepIdx.coerceIn(0, (curDef.zoomSteps.size - 1).coerceAtLeast(0))) { curDef.maxZoom }
+            val liveZoom = ScopeMath.effectiveZoom(curZoomTarget, adsBlend)
+            val gyroScale = ScopeMath.effectiveGyroSensitivity(
+                gyroSensitivity,
+                scopeSensitivities[curScope.name] ?: curDef.defaultSensitivityScale,
+                liveZoom,
+                adsBlend,
+            )
+
+            // Adaptive GPU blur: 0=OFF (LOW/OPPO F11 or user disabled), 1=4-tap (BALANCED), 2=8-tap (HIGH/iQOO Z10x)
+            val blurTier = when {
+                !scopeCustomization.blurEnabled || qualityProfile == QualityProfile.LOW -> 0
+                qualityProfile == QualityProfile.BALANCED -> 1
+                else -> 2
+            }
+            val skinTintColor = Color(scopeCustomization.scopeSkin.glassTintArgb)
+
             glViewRef?.arRenderer?.let { r ->
+                r.scopeZoom = liveZoom
+                r.adsBlend = adsBlend
+                r.dimFactor = 1.0f - (if (curScope != ScopeTier.IRON) 0.08f * adsBlend else 0f)
+                r.blurQuality = blurTier
+                r.vignetteStrength = curDef.baseVignetteStrength
+                r.scopeTintR = (curDef.glassTintRgb.first + skinTintColor.red * skinTintColor.alpha * 0.45f).coerceIn(0f, 0.35f)
+                r.scopeTintG = (curDef.glassTintRgb.second + skinTintColor.green * skinTintColor.alpha * 0.45f).coerceIn(0f, 0.35f)
+                r.scopeTintB = (curDef.glassTintRgb.third + skinTintColor.blue * skinTintColor.alpha * 0.45f).coerceIn(0f, 0.35f)
                 r.recoilKick = recoilKick
-                r.swayRollDeg = poseState.rollDeg
-                r.swayPitchDeg = poseState.pitchDeg
+                r.swayRollDeg = poseState.rollDeg * gyroScale
+                r.swayPitchDeg = poseState.pitchDeg * gyroScale
                 r.reloadProgress = combatEngine.reloadProgress
                 r.switchProgress = combatEngine.switchProgress
             }
             if (particleEngine.activeCount > 0) {
-                particleEngine.step(0.016f)
+                particleEngine.step(dt)
                 particleFrameTick += 1L
             }
             damagePopups.removeAll { now - it.createdAtMs > 850L }
@@ -435,11 +507,11 @@ fun UniversalArCombatScreen(
                     if (hasCameraPermission) cameraController.tapToFocus(nx, ny)
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(activeTouchScale) {
                 detectDragGestures { _, dragAmount ->
                     imuProvider.applyTouchDelta(
-                        deltaYawDeg = -dragAmount.x * 0.14f,
-                        deltaPitchDeg = dragAmount.y * 0.10f,
+                        deltaYawDeg = -dragAmount.x * 0.14f * activeTouchScale,
+                        deltaPitchDeg = dragAmount.y * 0.10f * activeTouchScale,
                     )
                 }
             },
@@ -475,7 +547,7 @@ fun UniversalArCombatScreen(
                                     uvRowStride = uPlane.rowStride,
                                     uvPixelStride = uPlane.pixelStride,
                                     rotationDegrees = rotDeg,
-                                    downsample = if (qualityProfile == QualityProfile.LOW) 2 else 2,
+                                    downsample = 2,
                                 )
                                 poseEngine.processAsync(bmp)
                             }
@@ -498,15 +570,15 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 2) Full-screen AR Overlay Canvas: Pose Skeleton/Hitboxes + Angular Targets + Crosshair + FX
+        // 2) Full-screen AR Overlay Canvas: Magnified Pose Skeleton/Hitboxes + Targets + Scope Overlay + FX
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             val c = center
 
-            // Live 33-landmark Pose Skeleton & Head/Torso/Limb Hitboxes (SCREEN_SPACE_2D)
+            // Live 33-landmark Pose Skeleton & Hitboxes (transformed by active optical zoom!)
             if (showPoseOverlay) {
-                poseSnapshot.trackedPeople.forEach { person ->
+                magnifiedPeople.forEach { person ->
                     val r = person.regions
                     val teamColor = when {
                         person.explicitTeam == TeamSide.BLUE || (person.explicitTeam == TeamSide.NONE && person.hsvTeamHint == TeamSide.BLUE) -> ArmaxColors.Cyan
@@ -514,7 +586,6 @@ fun UniversalArCombatScreen(
                         else -> ArmaxColors.Amber
                     }
 
-                    // Bounding box
                     drawRect(
                         color = teamColor.copy(alpha = 0.45f),
                         topLeft = Offset(r.boundingBox.left * w, r.boundingBox.top * h),
@@ -522,7 +593,6 @@ fun UniversalArCombatScreen(
                         style = Stroke(width = 2f),
                     )
 
-                    // Torso polygon
                     if (r.torsoPolygon.size >= 3) {
                         val poly = Path().apply {
                             moveTo(r.torsoPolygon[0].x * w, r.torsoPolygon[0].y * h)
@@ -535,7 +605,6 @@ fun UniversalArCombatScreen(
                         drawPath(poly, teamColor.copy(alpha = 0.85f), style = Stroke(width = 2.5f))
                     }
 
-                    // Skeleton edges
                     PoseLandmarkIndex.SKELETON_EDGES.forEach { (a, b) ->
                         val la = person.landmarks.getOrNull(a) ?: return@forEach
                         val lb = person.landmarks.getOrNull(b) ?: return@forEach
@@ -549,7 +618,6 @@ fun UniversalArCombatScreen(
                         }
                     }
 
-                    // Head hitbox circle
                     r.head?.let { head ->
                         drawCircle(
                             color = ArmaxColors.Amber.copy(alpha = 0.22f),
@@ -567,14 +635,14 @@ fun UniversalArCombatScreen(
             }
 
             // Projected angular training targets when no human tracked
-            if (poseSnapshot.trackedPeople.isEmpty()) {
+            if (magnifiedPeople.isEmpty()) {
                 projectedTargets.forEach { proj ->
                     val tx = proj.screenX * w
                     val ty = proj.screenY * h
                     if (proj.isVisible) {
                         val locked = AngularTargetProjector.isWithinHitReticle(proj)
                         val boxColor = if (locked) ArmaxColors.Amber else ArmaxColors.Crimson
-                        val half = if (locked) 34f else 28f
+                        val half = (if (locked) 34f else 28f) * currentZoom.coerceIn(1f, 2.2f)
                         drawRect(boxColor.copy(alpha = 0.14f), Offset(tx - half, ty - half), Size(half * 2f, half * 2f))
                         drawRect(boxColor, Offset(tx - half, ty - half), Size(half * 2f, half * 2f), style = Stroke(if (locked) 3f else 2f))
                         val hpFrac = (proj.target.hp.toFloat() / proj.target.maxHp.toFloat()).coerceIn(0f, 1f)
@@ -599,11 +667,11 @@ fun UniversalArCombatScreen(
             }
 
             // Camera-relative fallback silhouette (only when camera/GLES 3D blaster pass is unavailable)
-            val swayX = (-poseState.rollDeg * 1.4f).coerceIn(-28f, 28f)
-            val swayY = (recoilKick * 28f) + (poseState.pitchDeg * 0.4f).coerceIn(-18f, 18f)
+            val swayX = (-poseState.rollDeg * 1.4f * activeGyroScale).coerceIn(-28f, 28f)
+            val swayY = (recoilKick * 28f) + (poseState.pitchDeg * 0.4f * activeGyroScale).coerceIn(-18f, 18f)
             val baseX = if (adsActive) w * 0.5f + swayX * 0.3f else w * 0.70f + swayX
             val baseY = if (adsActive) h * 0.80f + swayY else h * 0.84f + swayY
-            if (!hasCameraPermission) {
+            if (!hasCameraPermission && adsBlend < 0.7f) {
                 val gunBody = Path().apply {
                     moveTo(baseX - 38f, baseY + 120f)
                     lineTo(baseX - 18f, baseY - 40f)
@@ -611,7 +679,7 @@ fun UniversalArCombatScreen(
                     lineTo(baseX + 46f, baseY + 120f)
                     close()
                 }
-                drawPath(gunBody, Color(0xFF1A1E26).copy(alpha = if (adsActive) 0.55f else 0.92f))
+                drawPath(gunBody, Color(0xFF1A1E26).copy(alpha = (1f - adsBlend * 0.85f).coerceIn(0.15f, 0.92f)))
                 drawPath(gunBody, ArmaxColors.SurfaceBorder, style = Stroke(2f))
                 drawLine(ArmaxColors.Cyan.copy(alpha = 0.8f), Offset(baseX - 4f, baseY - 36f), Offset(baseX - 4f, baseY + 30f), 4f)
             }
@@ -630,7 +698,7 @@ fun UniversalArCombatScreen(
                 )
             }
 
-            // Pooled 2.5D Particle System (sparks, energy projectiles, trails, smoke, shockwaves)
+            // Pooled 2.5D Particle System
             if (particleFrameTick >= 0L) {
                 particleEngine.activeParticles().forEach { p ->
                     val px = p.x * w
@@ -659,17 +727,27 @@ fun UniversalArCombatScreen(
                 }
             }
 
-            // Dynamic Crosshair & Scope Ring
-            val gap = (if (adsActive) 8f else 18f) + (recoilKick * 16f)
-            val len = if (adsActive) 22f else 15f
-            val crossColor = if (adsActive) ArmaxColors.Amber else ArmaxColors.Cyan
-            drawLine(crossColor, Offset(c.x - gap - len, c.y), Offset(c.x - gap, c.y), 3f)
-            drawLine(crossColor, Offset(c.x + gap, c.y), Offset(c.x + gap + len, c.y), 3f)
-            drawLine(crossColor, Offset(c.x, c.y - gap - len), Offset(c.x, c.y - gap), 3f)
-            drawLine(crossColor, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), 3f)
-            drawCircle(ArmaxColors.Crimson, radius = 3f, center = c)
-            if (adsActive && scopeTier != ScopeTier.IRON) {
-                drawCircle(crossColor.copy(alpha = 0.55f), radius = size.minDimension * 0.34f, center = c, style = Stroke(3f))
+            // Real optical scope overlay (all 11 scopes, skins, reticles) vs hip-fire crosshair
+            if (adsBlend > 0.04f && activeScope != ScopeTier.IRON) {
+                with(ScopeOverlayRenderer) {
+                    drawScopeOverlay(
+                        scopeTier = activeScope,
+                        customization = scopeCustomization,
+                        adsBlend = adsBlend,
+                        activeZoom = currentZoom,
+                        recoilKick = recoilKick,
+                        qualityProfile = qualityProfile,
+                    )
+                }
+            } else {
+                val gap = (if (adsActive) 8f else 18f) + (recoilKick * 16f)
+                val len = if (adsActive) 22f else 15f
+                val crossColor = if (adsActive) ArmaxColors.Amber else ArmaxColors.Cyan
+                drawLine(crossColor, Offset(c.x - gap - len, c.y), Offset(c.x - gap, c.y), 3f)
+                drawLine(crossColor, Offset(c.x + gap, c.y), Offset(c.x + gap + len, c.y), 3f)
+                drawLine(crossColor, Offset(c.x, c.y - gap - len), Offset(c.x, c.y - gap), 3f)
+                drawLine(crossColor, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), 3f)
+                drawCircle(ArmaxColors.Crimson, radius = 3f, center = c)
             }
 
             // Hit marker X
@@ -737,9 +815,12 @@ fun UniversalArCombatScreen(
                     HudBadge("${resolvedBackend.capabilities.backendName.uppercase()} • ${resolvedBackend.capabilities.trackingSpace.badge}", ArmaxColors.Amber)
                     HudBadge("POSE ${poseSnapshot.status.label} (${poseSnapshot.inferenceTimeMs}ms)", ArmaxColors.Cyan)
                     HudBadge("SCORE $score • T-${playerTeam.label}", ArmaxColors.TextPrimary)
+                    if (adsBlend > 0.1f) {
+                        HudBadge("${"%.1f".format(currentZoom)}X • FOV ${"%.0f".format(effectiveFovH)}°", Color(scopeCustomization.reticleColor.argb))
+                    }
                 }
                 Text(
-                    text = "Tracked=${poseSnapshot.trackedPeople.size} • 2D screen-space estimate (not metric depth) • FF=${if (friendlyFireEnabled) "ON" else "OFF"} • CV ${"%.0f".format(cameraState.processedFps)} FPS",
+                    text = "Tracked=${magnifiedPeople.size} • 2D screen-space estimate (not metric depth) • ADS=${adsControlMode.label} • SENS ${"%.2f".format(activeTouchScale)}x • CV ${"%.0f".format(cameraState.processedFps)} FPS",
                     color = ArmaxColors.TextSecondary,
                     fontSize = 9.sp,
                 )
@@ -762,7 +843,7 @@ fun UniversalArCombatScreen(
             }
         }
 
-        // 5) Bottom-Left Vitals, Active Weapon & Skin Info
+        // 5) Bottom-Left Vitals, Active Weapon & Optic Telemetry
         HolographicPanel(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -786,15 +867,16 @@ fun UniversalArCombatScreen(
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                val blurLabel = if (!scopeCustomization.blurEnabled || qualityProfile == QualityProfile.LOW) "BLUR OFF" else if (qualityProfile == QualityProfile.BALANCED) "BLUR 4-TAP" else "BLUR 8-TAP"
                 Text(
-                    text = "OPTIC ${activeScope.label} (${activeScope.zoomFactor}x) • FX ${particleEngine.activeCount}/${particleEngine.capacity} • ${combatEngine.animPhase.name}",
+                    text = "OPTIC ${scopeDef.displayName} (${"%.1f".format(targetZoom)}x) • $blurLabel • FX ${particleEngine.activeCount}/${particleEngine.capacity}",
                     color = ArmaxColors.TextSecondary,
                     fontSize = 9.sp,
                 )
             }
         }
 
-        // 6) Bottom-Right Fire / ADS / Reload / Switch / Respawn
+        // 6) Bottom-Right Fire / ADS (Tap/Hold/Hybrid) / Variable Zoom / Reload / Switch / Respawn
         Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -811,6 +893,11 @@ fun UniversalArCombatScreen(
                     combatUiTick += 1L
                 }
             } else {
+                if (scopeDef.isVariableZoom && adsActive) {
+                    HudControlPill("ZOOM ${"%.1f".format(targetZoom)}X", true) {
+                        cycleVariableZoom()
+                    }
+                }
                 HudControlPill("HIT -35", false) {
                     val state = combatEngine.applyIncomingDamage(35)
                     damageVignetteAlpha = 0.9f
@@ -838,7 +925,50 @@ fun UniversalArCombatScreen(
                         combatUiTick += 1L
                     }
                 }
-                HudControlPill(if (adsActive) "ADS ON" else "ADS", adsActive) { adsActive = !adsActive }
+
+                // ADS button honoring TAP / HOLD / HYBRID control modes
+                Text(
+                    text = if (adsActive) "ADS ${"%.1f".format(targetZoom)}X" else "ADS (${adsControlMode.label})",
+                    color = if (adsActive) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (adsActive) ArmaxColors.Amber else ArmaxColors.Carbon.copy(alpha = 0.86f))
+                        .border(1.dp, if (adsActive) ArmaxColors.Amber else ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                        .pointerInput(adsControlMode, adsActive) {
+                            when (adsControlMode) {
+                                AdsControlMode.TAP -> {
+                                    detectTapGestures { setAdsTarget(!adsActive) }
+                                }
+                                AdsControlMode.HOLD -> {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        setAdsTarget(true)
+                                        waitForUpOrCancellation()
+                                        setAdsTarget(false)
+                                    }
+                                }
+                                AdsControlMode.HYBRID -> {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        val downAt = System.currentTimeMillis()
+                                        val wasActive = adsActive
+                                        setAdsTarget(true)
+                                        waitForUpOrCancellation()
+                                        val heldMs = System.currentTimeMillis() - downAt
+                                        if (heldMs >= 260L) {
+                                            setAdsTarget(false)
+                                        } else {
+                                            setAdsTarget(!wasActive)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                )
+
                 Box(
                     modifier = Modifier
                         .size(72.dp)
