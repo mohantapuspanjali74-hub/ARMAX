@@ -46,8 +46,14 @@ import com.promyth74.armax.core.common.ArmaxIdentity
 import com.promyth74.armax.core.common.ArmaxMenuTheme
 import com.promyth74.armax.core.common.AssetCategory
 import com.promyth74.armax.core.common.AssetSecurityValidator
+import com.promyth74.armax.core.common.AudioEventSlot
+import com.promyth74.armax.core.common.AudioMixConfig
 import com.promyth74.armax.core.common.CrosshairStyle
 import com.promyth74.armax.core.common.DeviceProfile
+import com.promyth74.armax.core.common.HapticEvent
+import com.promyth74.armax.core.common.HapticPatternStyle
+import com.promyth74.armax.core.common.HapticsConfig
+import com.promyth74.armax.core.common.MusicSlot
 import com.promyth74.armax.core.common.QualityProfile
 import com.promyth74.armax.core.common.RadarRotationMode
 import com.promyth74.armax.core.data.ArmaxSettings
@@ -88,6 +94,15 @@ fun SettingsScreen(
     onOpenHudEditor: () -> Unit = {},
     onOpenScopeCustom: () -> Unit = {},
     onImportCustomFont: () -> Unit = onImportCustomAsset,
+    audioOutputRouteLabel: String = "SPEAKER",
+    hasVibrator: Boolean = true,
+    hasAmplitudeControl: Boolean = true,
+    onImportMusicSlot: (MusicSlot) -> Unit = {},
+    onPreviewMusic: (MusicSlot) -> Unit = {},
+    onPauseMusic: () -> Unit = {},
+    onImportSfxSlot: (AudioEventSlot) -> Unit = {},
+    onPreviewSfx: (AudioEventSlot) -> Unit = {},
+    onTestHaptic: (HapticEvent) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember(initialTabName) {
@@ -574,16 +589,289 @@ fun SettingsScreen(
                     }
                 }
                 SettingsTab.AUDIO -> {
-                    SliderRow("MASTER VOLUME", settings.masterVolume) { onUpdateSettings(settings.copy(masterVolume = it)) }
-                    SliderRow("SFX VOLUME", settings.sfxVolume) { onUpdateSettings(settings.copy(sfxVolume = it)) }
-                    SliderRow("MUSIC VOLUME", settings.musicVolume) { onUpdateSettings(settings.copy(musicVolume = it)) }
+                    val mix = settings.audioMixConfig
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("AUDIO MIXER, MUSIC & CUSTOM SFX", color = tokens.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            Text("100% offline • SAF MP3/WAV/OGG/FLAC* • Max ${AudioMixConfig.MAX_CONCURRENT_SFX} concurrent SFX", color = ArmaxColors.TextMuted, fontSize = 9.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "ROUTE: $audioOutputRouteLabel",
+                                color = ArmaxColors.Obsidian,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(ArmaxColors.Cyan)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            Text(
+                                text = "RESET AUDIO",
+                                color = ArmaxColors.Crimson,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .border(1.dp, ArmaxColors.Crimson.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                                    .clickable {
+                                        onPauseMusic()
+                                        val fresh = AudioMixConfig()
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                masterVolume = fresh.masterVolume,
+                                                musicVolume = fresh.musicVolume,
+                                                sfxVolume = fresh.sfxVolume,
+                                                audioMixConfig = fresh,
+                                            ),
+                                        )
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    // 6 Bus Sliders
+                    SliderRow("MASTER VOLUME", mix.masterVolume, 0f..1f) {
+                        val next = mix.copy(masterVolume = it).clamped()
+                        onUpdateSettings(settings.copy(masterVolume = next.masterVolume, audioMixConfig = next))
+                    }
+                    SliderRow("MUSIC VOLUME", mix.musicVolume, 0f..1f) {
+                        val next = mix.copy(musicVolume = it).clamped()
+                        onUpdateSettings(settings.copy(musicVolume = next.musicVolume, audioMixConfig = next))
+                    }
+                    SliderRow("COMBAT SFX VOLUME", mix.sfxVolume, 0f..1f) {
+                        val next = mix.copy(sfxVolume = it).clamped()
+                        onUpdateSettings(settings.copy(sfxVolume = next.sfxVolume, audioMixConfig = next))
+                    }
+                    SliderRow("UI VOLUME", mix.uiVolume, 0f..1f) {
+                        onUpdateSettings(settings.copy(audioMixConfig = mix.copy(uiVolume = it).clamped()))
+                    }
+                    SliderRow("WEAPON VOLUME", mix.weaponVolume, 0f..1f) {
+                        onUpdateSettings(settings.copy(audioMixConfig = mix.copy(weaponVolume = it).clamped()))
+                    }
+                    SliderRow("ENVIRONMENT VOLUME", mix.envVolume, 0f..1f) {
+                        onUpdateSettings(settings.copy(audioMixConfig = mix.copy(envVolume = it).clamped()))
+                    }
+
+                    // 5 Custom Music Slots
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("CUSTOM MUSIC SLOTS (5)", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            text = "PAUSE MUSIC",
+                            color = ArmaxColors.TextPrimary,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(ArmaxColors.SurfaceElevated)
+                                .clickable { onPauseMusic() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                    MusicSlot.entries.forEach { slot ->
+                        val cfg = mix.musicConfig(slot)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ArmaxColors.Obsidian.copy(alpha = 0.55f))
+                                .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(slot.label.uppercase(), color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    Text(
+                                        text = if (cfg.hasCustomFile) cfg.displayName.ifBlank { cfg.localPath.substringAfterLast('/') } else "Built-in silent standby (import MP3/WAV/OGG/FLAC)",
+                                        color = if (cfg.hasCustomFile) Color(0xFF3DDC84) else ArmaxColors.TextMuted,
+                                        fontSize = 8.sp,
+                                    )
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    AudioMiniBtn(if (cfg.hasCustomFile) "REPLACE" else "IMPORT", ArmaxColors.Amber, ArmaxColors.Obsidian) {
+                                        onImportMusicSlot(slot)
+                                    }
+                                    AudioMiniBtn("PLAY", ArmaxColors.Cyan, ArmaxColors.Obsidian) {
+                                        onPreviewMusic(slot)
+                                    }
+                                    AudioMiniBtn("PAUSE", ArmaxColors.SurfaceElevated, ArmaxColors.TextPrimary) {
+                                        onPauseMusic()
+                                    }
+                                    AudioMiniBtn(
+                                        text = if (cfg.loop) "LOOP ON" else "LOOP OFF",
+                                        bg = if (cfg.loop) Color(0xFF2E5C45) else ArmaxColors.SurfaceElevated,
+                                        fg = ArmaxColors.TextPrimary,
+                                    ) {
+                                        val updatedMap = mix.customMusicSlots.toMutableMap().apply {
+                                            put(slot.name, cfg.copy(loop = !cfg.loop))
+                                        }
+                                        onUpdateSettings(settings.copy(audioMixConfig = mix.copy(customMusicSlots = updatedMap)))
+                                    }
+                                    if (cfg.hasCustomFile) {
+                                        AudioMiniBtn("RESET", ArmaxColors.Crimson.copy(alpha = 0.25f), ArmaxColors.Crimson) {
+                                            val updatedMap = mix.customMusicSlots.toMutableMap().apply {
+                                                put(slot.name, com.promyth74.armax.core.common.CustomMusicSlotConfig(loop = slot.defaultLoop))
+                                            }
+                                            onPauseMusic()
+                                            onUpdateSettings(settings.copy(audioMixConfig = mix.copy(customMusicSlots = updatedMap)))
+                                        }
+                                    }
+                                }
+                            }
+                            SliderRow("SLOT VOLUME", cfg.volume, 0f..1f) { newVol ->
+                                val updatedMap = mix.customMusicSlots.toMutableMap().apply {
+                                    put(slot.name, cfg.copy(volume = newVol).clamped())
+                                }
+                                onUpdateSettings(settings.copy(audioMixConfig = mix.copy(customMusicSlots = updatedMap)))
+                            }
+                        }
+                    }
+
+                    // 18 Custom SFX Slots
+                    Text("CUSTOM SFX & PER-EVENT VOLUME (18 SLOTS)", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 6.dp))
+                    AudioEventSlot.entries.forEach { slot ->
+                        val sfxCfg = mix.sfxConfig(slot)
+                        val evVol = mix.eventVolume(slot)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ArmaxColors.Obsidian.copy(alpha = 0.45f))
+                                .border(1.dp, ArmaxColors.SurfaceBorder.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${slot.label.uppercase()} • ${slot.bus.label}", color = ArmaxColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                                    Text(
+                                        text = if (sfxCfg.hasCustomFile) "Custom: ${sfxCfg.displayName.ifBlank { sfxCfg.localPath.substringAfterLast('/') }}" else "Procedural PCM default",
+                                        color = if (sfxCfg.hasCustomFile) Color(0xFF3DDC84) else ArmaxColors.TextMuted,
+                                        fontSize = 8.sp,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    AudioMiniBtn(if (sfxCfg.hasCustomFile) "REPLACE" else "IMPORT", ArmaxColors.Amber, ArmaxColors.Obsidian) {
+                                        onImportSfxSlot(slot)
+                                    }
+                                    AudioMiniBtn("PREVIEW", ArmaxColors.Cyan, ArmaxColors.Obsidian) {
+                                        onPreviewSfx(slot)
+                                    }
+                                    if (sfxCfg.hasCustomFile) {
+                                        AudioMiniBtn("RESET", ArmaxColors.Crimson.copy(alpha = 0.25f), ArmaxColors.Crimson) {
+                                            val updatedMap = mix.customSfxSlots.toMutableMap().apply { remove(slot.name) }
+                                            onUpdateSettings(settings.copy(audioMixConfig = mix.copy(customSfxSlots = updatedMap)))
+                                        }
+                                    }
+                                }
+                            }
+                            SliderRow("EVENT VOLUME", evVol, 0f..1f) { newVol ->
+                                val updatedVols = mix.perEventVolumes.toMutableMap().apply { put(slot.name, newVol.coerceIn(0f, 1f)) }
+                                onUpdateSettings(settings.copy(audioMixConfig = mix.copy(perEventVolumes = updatedVols)))
+                            }
+                        }
+                    }
+                    Text("*FLAC playback depends on device Android media codecs; unsupported files automatically fall back to built-in procedural audio.", color = ArmaxColors.TextMuted, fontSize = 8.sp)
                 }
                 SettingsTab.HAPTICS -> {
+                    val hCfg = settings.hapticsConfig
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("TACTICAL HAPTICS & PATTERNS (10 EVENTS)", color = tokens.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                text = "Hardware: Vibrator=${if (hasVibrator) "YES" else "NONE"} • Amplitude Control=${if (hasAmplitudeControl) "YES" else "TIMING ONLY"}",
+                                color = if (hasVibrator) ArmaxColors.Cyan else ArmaxColors.Amber,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        AudioMiniBtn("RESET HAPTICS", ArmaxColors.Crimson.copy(alpha = 0.2f), ArmaxColors.Crimson) {
+                            val fresh = HapticsConfig()
+                            onUpdateSettings(settings.copy(hapticsEnabled = fresh.masterEnabled, hapticsConfig = fresh))
+                        }
+                    }
                     ToggleRow(
-                        title = "TACTICAL HAPTICS",
-                        subtitle = "Vibration feedback for fire, hit, headshot & tag events.",
-                        checked = settings.hapticsEnabled,
-                    ) { onUpdateSettings(settings.copy(hapticsEnabled = it)) }
+                        title = "MASTER VIBRATION",
+                        subtitle = "Enable or disable all ARMAX vibration feedback.",
+                        checked = hCfg.masterEnabled,
+                    ) { on ->
+                        onUpdateSettings(settings.copy(hapticsEnabled = on, hapticsConfig = hCfg.copy(masterEnabled = on)))
+                    }
+                    SliderRow("GLOBAL INTENSITY", hCfg.intensity, 0.2f..1.0f) { v ->
+                        onUpdateSettings(settings.copy(hapticsConfig = hCfg.copy(intensity = v).clamped()))
+                    }
+                    HapticEvent.entries.forEach { ev ->
+                        val enabled = hCfg.eventEnabled[ev.name] ?: true
+                        val activeStyle = hCfg.patternFor(ev)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ArmaxColors.Obsidian.copy(alpha = 0.5f))
+                                .border(1.dp, ArmaxColors.SurfaceBorder, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(ev.label.uppercase(), color = if (enabled) ArmaxColors.TextPrimary else ArmaxColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    AudioMiniBtn("TEST", ArmaxColors.Cyan, ArmaxColors.Obsidian) { onTestHaptic(ev) }
+                                    Switch(
+                                        checked = enabled,
+                                        onCheckedChange = { on ->
+                                            val updated = hCfg.eventEnabled.toMutableMap().apply { put(ev.name, on) }
+                                            onUpdateSettings(settings.copy(hapticsConfig = hCfg.copy(eventEnabled = updated)))
+                                        },
+                                    )
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                HapticPatternStyle.entries.forEach { style ->
+                                    val sel = activeStyle == style
+                                    Text(
+                                        text = style.label,
+                                        color = if (sel) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(if (sel) ArmaxColors.Amber else ArmaxColors.SurfaceElevated)
+                                            .clickable {
+                                                val updated = hCfg.eventPatterns.toMutableMap().apply { put(ev.name, style) }
+                                                onUpdateSettings(settings.copy(hapticsConfig = hCfg.copy(eventPatterns = updated)))
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 SettingsTab.STORAGE -> {
                     Text("ASSET CATALOGUE & SAF IMPORT", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -670,3 +958,24 @@ private fun SliderRow(
         )
     }
 }
+
+@Composable
+private fun AudioMiniBtn(
+    text: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        color = fg,
+        fontSize = 8.sp,
+        fontWeight = FontWeight.Black,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(bg)
+            .clickable { onClick() }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
+

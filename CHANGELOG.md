@@ -2,6 +2,29 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.13.0-audio-music-haptics] — 2026-12-30 (Prompt 13)
+
+### Added
+- **Audio, Music Import & Haptics Spec (`docs/AUDIO_MUSIC_AND_HAPTICS.md`):** Documented offline SAF audio formats (`.mp3`, `.wav`, `.ogg`, `.flac` w/ codec fallback), 6-bus mixer math, game-mode audio profiles, overlap/memory caps, audio focus/routing, and patterned haptics.
+- **Audio & Haptics Models (`:core-common/AudioAndHapticsModels.kt`, `AssetValidation.kt`, `ArmaxModels.kt`):**
+  - Bumped version to `0.13.0-audio-music-haptics` (`VERSION_CODE = 13`).
+  - Added `.flac` to `AssetCategory.AUDIO` with a codec-support warning; script/executable blocking preserved.
+  - Added `AudioBus` (`WEAPON`, `SFX`, `UI`, `ENV`), **5 `MusicSlot`s** (`MAIN_MENU`, `LOBBY`, `MATCH_BGM`, `VICTORY`, `DEFEAT`), **18 `AudioEventSlot`s**, `ModeAudioProfiles.forMode(GameMode)`, `AudioMixConfig` (`MAX_CONCURRENT_SFX = 6`, `MAX_CACHED_CUSTOM_SFX = 16`), **10 `HapticEvent`s**, **6 `HapticPatternStyle`s**, `HapticWaveformSpec`, and `HapticsConfig`.
+- **Hybrid Offline Audio, Music, Routing & Haptics Engine (`:core-audio/ArmaxAudio.kt`):**
+  - Expanded `ProceduralSoundPoolEngine` with 10 new procedural PCM cues (`FOOTSTEP`, `ENEMY_ALERT`, `ZOMBIE_GROWL`, `DRONE_HUM`, `EXPLOSION`, `COUNTDOWN_TICK`, `MATCH_START`, `MATCH_END`, `REVIVE_TICK`, `ITEM_PICKUP`), a 6-voice `AtomicInteger` overlap cap, a fixed 3-thread SFX pool, and a bounded 16-sample LRU `SoundPool` for custom SFX with automatic fallback to procedural PCM.
+  - Added `ArmaxAudioRouterAndFocus` (`AudioFocusRequest` ducking/pause + `AudioDeviceCallback` reporting `SPEAKER`, `HEADPHONES`, `BLUETOOTH`, `USB AUDIO`).
+  - Added `ArmaxMusicPlayer` (`MediaPlayer` with preview, play, pause, resume, loop, live volume, lifecycle/focus pause, and codec-error safety).
+  - Upgraded `ArmaxHapticsController` with `hasVibrator` / `hasAmplitudeControl` detection and `pulseEvent(event, config, strengthMultiplier)` supporting all 10 events & 6 patterns.
+- **Persistence, UI & Combat Wiring (`:core-data/ArmaxSettings.kt`, `:feature-settings/SettingsScreen.kt`, `:feature-hud/UniversalArCombatScreen.kt`, `:app/MainActivity.kt`):**
+  - Persisted `audio_mix_json` and `haptics_config_json` in DataStore Preferences.
+  - Expanded **Settings → Audio** (output route badge, 6 bus sliders, 5 custom music slot controls, 18 custom SFX slot controls w/ per-event volume & preview, reset) and **Settings → Haptics** (hardware capability readout, master toggle, intensity `20%–100%`, 10 event toggles + 6 pattern chips + `TEST`).
+  - Added dedicated SAF audio picker in `MainActivity`, route-driven BGM (`MAIN_MENU`, `LOBBY`, `MATCH_BGM`, `VICTORY`, `DEFEAT`), `onPause`/`onResume`/`onDestroy` cleanup, and combat wiring across `UniversalArCombatScreen` (countdown, match start/end, reload complete, take damage, explosion, pickup, heal, weapon switch, victory/defeat).
+- **Unit Tests (`:core-common/src/test/.../AudioAndHapticsModelsTest.kt`):** 5 tests covering 5 music slots, 18 SFX slots, 6-bus math, mode profiles, clamping, JSON round-trip, 10 haptic events × 6 patterns, and SAF `.mp3`/`.wav`/`.ogg`/`.flac` validation + script blocking.
+
+### Verified
+- All module test suites (**24 test classes, 72 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`121,438,956` bytes).
+- Note: Physical speaker/Bluetooth/wired headset routing transitions, phone-call audio focus interruptions, vendor FLAC decoding, and tactile motor feel require physical OPPO F11 / iQOO Z10x hardware (0 ADB devices in this headless VM).
+
 ## [0.12.0-premium-ui] — 2026-12-30 (Prompt 12)
 
 ### Added

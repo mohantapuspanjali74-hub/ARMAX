@@ -27,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,13 +50,23 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.promyth74.armax.core.audio.ArmaxAudioRouterAndFocus
+import com.promyth74.armax.core.audio.ArmaxHapticsController
+import com.promyth74.armax.core.audio.ArmaxMusicPlayer
+import com.promyth74.armax.core.audio.ProceduralSoundPoolEngine
 import com.promyth74.armax.core.camera.ArmaxPermissionHelper
 import com.promyth74.armax.core.common.AdaptiveQualityAdvisor
 import com.promyth74.armax.core.common.ArmaxError
 import com.promyth74.armax.core.common.ArmaxIdentity
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.ArmaxRoute
+import com.promyth74.armax.core.common.AssetCategory
+import com.promyth74.armax.core.common.AudioEventSlot
+import com.promyth74.armax.core.common.CustomMusicSlotConfig
+import com.promyth74.armax.core.common.CustomSfxSlotConfig
 import com.promyth74.armax.core.common.GameMode
+import com.promyth74.armax.core.common.HapticEvent
+import com.promyth74.armax.core.common.MusicSlot
 import com.promyth74.armax.core.data.ArmaxSettings
 import com.promyth74.armax.core.data.AssetImportResult
 import com.promyth74.armax.core.data.MatchHistoryRecord
@@ -82,16 +93,33 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var container: ArmaxAppContainer
+    private lateinit var musicPlayer: ArmaxMusicPlayer
+    private lateinit var audioRouter: ArmaxAudioRouterAndFocus
+    private lateinit var appSfxEngine: ProceduralSoundPoolEngine
+    private lateinit var appHaptics: ArmaxHapticsController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveLandscape()
         container = (application as ArmaxApplication).container
+        appSfxEngine = ProceduralSoundPoolEngine()
+        appHaptics = ArmaxHapticsController(this)
+        musicPlayer = ArmaxMusicPlayer { msg ->
+            ArmaxLogger.w("MUSIC", msg)
+        }
+        audioRouter = ArmaxAudioRouterAndFocus(this) { hasFocus, ducked ->
+            musicPlayer.onAudioFocusChanged(hasFocus, ducked)
+        }
+        audioRouter.requestFocus()
         ArmaxLogger.i("LIFECYCLE", "MainActivity onCreate")
 
         setContent {
             ArmaxAppShell(
                 container = container,
+                musicPlayer = musicPlayer,
+                audioRouter = audioRouter,
+                appSfxEngine = appSfxEngine,
+                appHaptics = appHaptics,
                 onExitApp = { finishAffinity() },
                 onOpenAppSettings = {
                     runCatching {
@@ -117,13 +145,23 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         enableImmersiveLandscape()
         container.hardwareMonitor.startMonitoring()
-        ArmaxLogger.d("LIFECYCLE", "MainActivity onResume (hardware monitor active)")
+        audioRouter.requestFocus()
+        musicPlayer.onHostResume()
+        ArmaxLogger.d("LIFECYCLE", "MainActivity onResume (hardware monitor + audio active)")
     }
 
     override fun onPause() {
         container.hardwareMonitor.stopMonitoring()
-        ArmaxLogger.d("LIFECYCLE", "MainActivity onPause (hardware monitor paused)")
+        musicPlayer.onHostPause()
+        ArmaxLogger.d("LIFECYCLE", "MainActivity onPause (hardware monitor + music paused)")
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        musicPlayer.release()
+        audioRouter.release()
+        appSfxEngine.release()
+        super.onDestroy()
     }
 
     private fun enableImmersiveLandscape() {
@@ -138,6 +176,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ArmaxAppShell(
     container: ArmaxAppContainer,
+    musicPlayer: ArmaxMusicPlayer,
+    audioRouter: ArmaxAudioRouterAndFocus,
+    appSfxEngine: ProceduralSoundPoolEngine,
+    appHaptics: ArmaxHapticsController,
     onExitApp: () -> Unit,
     onOpenAppSettings: () -> Unit,
     registerBackHandler: (() -> Unit) -> Unit,
@@ -145,6 +187,7 @@ private fun ArmaxAppShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val deviceProfile by container.hardwareMonitor.profile.collectAsState()
+    val audioRouteLabel by audioRouter.outputRouteLabel.collectAsState()
 
     val backStack = remember { mutableStateListOf<ArmaxRoute>(ArmaxRoute.Splash) }
     val currentRoute = backStack.lastOrNull() ?: ArmaxRoute.MainMenu
@@ -166,6 +209,8 @@ private fun ArmaxAppShell(
     var customAssetCount by remember { mutableIntStateOf(0) }
     var customAssetsKb by remember { mutableLongStateOf(0L) }
     var catalogueCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var pendingMusicSlot by remember { mutableStateOf<MusicSlot?>(null) }
+    var pendingSfxSlot by remember { mutableStateOf<AudioEventSlot?>(null) }
 
     fun loadSavedBuildsSync(): List<SavedBuildEntry> =
         container.database.listLoadoutPresets().map { rec ->
@@ -187,6 +232,21 @@ private fun ArmaxAppShell(
     var showExitDialog by remember { mutableStateOf(false) }
     var activeError by remember { mutableStateOf<ArmaxError?>(null) }
     var hasLanPermission by remember { mutableStateOf(ArmaxPermissionHelper.hasLanPermissions(context)) }
+
+    // Route-driven offline custom music switching & live volume syncing
+    LaunchedEffect(currentRoute, settings.audioMixConfig, selectedMode) {
+        val targetSlot = when (currentRoute) {
+            ArmaxRoute.MainMenu -> MusicSlot.MAIN_MENU
+            is ArmaxRoute.LanLobby, ArmaxRoute.PreMatchWaiting, ArmaxRoute.MatchLoading -> MusicSlot.LOBBY
+            ArmaxRoute.HudPreview -> MusicSlot.MATCH_BGM
+            else -> null
+        }
+        if (targetSlot != null) {
+            musicPlayer.playSlot(targetSlot, settings.audioMixConfig, selectedMode)
+        } else if (musicPlayer.activeSlot != null) {
+            musicPlayer.updateVolume(musicPlayer.activeSlot!!, settings.audioMixConfig, selectedMode)
+        }
+    }
 
     fun navigate(route: ArmaxRoute, replaceTop: Boolean = false) {
         if (replaceTop && backStack.isNotEmpty()) {
@@ -229,6 +289,70 @@ private fun ArmaxAppShell(
         ArmaxLogger.i("PERM", "Nearby LAN permission granted=$hasLanPermission")
     }
 
+    // Dedicated SAF audio picker for Custom Music (5 slots) and Custom SFX (18 slots)
+    val safAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val musicTarget = pendingMusicSlot
+        val sfxTarget = pendingSfxSlot
+        pendingMusicSlot = null
+        pendingSfxSlot = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { container.assetManager.importFromSafUri(uri, "audio") }
+            when (res) {
+                is AssetImportResult.Success -> {
+                    if (res.category != AssetCategory.AUDIO) {
+                        activeError = ArmaxError.AssetLoadFailed(res.displayName, "Please select an MP3, WAV, OGG, or FLAC audio file.")
+                        return@launch
+                    }
+                    withContext(Dispatchers.IO) {
+                        container.database.recordCustomAsset(res.category.name, res.displayName, res.localFile.absolutePath, res.sizeBytes)
+                        customAssetCount = container.database.customAssetCount()
+                        customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
+                        catalogueCounts = container.assetManager.buildCatalogue().countsByCategory
+                    }
+                    if (musicTarget != null) {
+                        val cur = settings.audioMixConfig.musicConfig(musicTarget)
+                        val updatedMap = settings.audioMixConfig.customMusicSlots.toMutableMap().apply {
+                            put(
+                                musicTarget.name,
+                                CustomMusicSlotConfig(
+                                    localPath = res.localFile.absolutePath,
+                                    displayName = res.displayName,
+                                    volume = cur.volume,
+                                    loop = cur.loop,
+                                ),
+                            )
+                        }
+                        val next = settings.copy(audioMixConfig = settings.audioMixConfig.copy(customMusicSlots = updatedMap))
+                        settings = next
+                        withContext(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                        musicPlayer.playSlot(musicTarget, next.audioMixConfig, selectedMode, isPreview = true)
+                    } else if (sfxTarget != null) {
+                        val cur = settings.audioMixConfig.sfxConfig(sfxTarget)
+                        val updatedMap = settings.audioMixConfig.customSfxSlots.toMutableMap().apply {
+                            put(
+                                sfxTarget.name,
+                                CustomSfxSlotConfig(
+                                    localPath = res.localFile.absolutePath,
+                                    displayName = res.displayName,
+                                    volume = cur.volume,
+                                ),
+                            )
+                        }
+                        val next = settings.copy(audioMixConfig = settings.audioMixConfig.copy(customSfxSlots = updatedMap))
+                        settings = next
+                        appSfxEngine.clearFailedCache(res.localFile.absolutePath)
+                        withContext(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                        appSfxEngine.playEvent(sfxTarget, next.audioMixConfig, selectedMode)
+                    }
+                }
+                is AssetImportResult.Failure -> activeError = res.error
+            }
+        }
+    }
+
     // Modern SAF document picker (zero legacy storage permission)
     val safPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -245,7 +369,7 @@ private fun ArmaxAppShell(
                         customAssetCount = container.database.customAssetCount()
                         customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
                         catalogueCounts = container.assetManager.buildCatalogue().countsByCategory
-                        if (res.category == com.promyth74.armax.core.common.AssetCategory.FONT &&
+                        if (res.category == AssetCategory.FONT &&
                             com.promyth74.armax.core.data.EconomyValidator.isSafeFontPath(res.localFile.absolutePath)
                         ) {
                             val updated = settings.copy(
@@ -404,7 +528,11 @@ private fun ArmaxAppShell(
             hudLayout = settings.hudLayoutConfig,
             onOpenHudEditor = { navigate(ArmaxRoute.HudEditor) },
             onOpenSettings = { navigate(ArmaxRoute.Settings) },
+            audioMixConfig = settings.audioMixConfig,
+            hapticsConfig = settings.hapticsConfig,
             onMatchCompleted = { outcome, scoreVal, killsVal, deathsVal, durationSec, xp ->
+                val isWin = outcome.contains("VICTORY", ignoreCase = true) || outcome.contains("WIN", ignoreCase = true) || outcome.contains("#1")
+                musicPlayer.playSlot(if (isWin) MusicSlot.VICTORY else MusicSlot.DEFEAT, settings.audioMixConfig, selectedMode)
                 scope.launch(Dispatchers.IO) {
                     container.database.recordMatch(
                         MatchHistoryRecord(
@@ -637,6 +765,7 @@ private fun ArmaxAppShell(
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
                                 },
                                 onResetDefaults = {
+                                    musicPlayer.stop()
                                     val fresh = ArmaxSettings(callsign = playerProfile.callsign)
                                     settings = fresh
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(fresh) }
@@ -652,6 +781,31 @@ private fun ArmaxAppShell(
                                     runCatching { safPicker.launch(arrayOf("*/*")) }
                                         .onFailure { activeError = ArmaxError.StorageAccessDenied }
                                 },
+                                audioOutputRouteLabel = audioRouteLabel,
+                                hasVibrator = appHaptics.hasVibrator,
+                                hasAmplitudeControl = appHaptics.hasAmplitudeControl,
+                                onImportMusicSlot = { slot ->
+                                    pendingMusicSlot = slot
+                                    pendingSfxSlot = null
+                                    runCatching { safAudioPicker.launch(arrayOf("audio/*", "*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                onPreviewMusic = { slot ->
+                                    musicPlayer.playSlot(slot, settings.audioMixConfig, selectedMode, isPreview = true)
+                                },
+                                onPauseMusic = { musicPlayer.pause(manual = true) },
+                                onImportSfxSlot = { slot ->
+                                    pendingSfxSlot = slot
+                                    pendingMusicSlot = null
+                                    runCatching { safAudioPicker.launch(arrayOf("audio/*", "*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                onPreviewSfx = { slot ->
+                                    appSfxEngine.playEvent(slot, settings.audioMixConfig, selectedMode)
+                                },
+                                onTestHaptic = { ev ->
+                                    appHaptics.pulseEvent(ev, settings.hapticsConfig)
+                                },
                             )
                             is ArmaxRoute.SettingsSection -> SettingsScreen(
                                 settings = settings,
@@ -664,6 +818,7 @@ private fun ArmaxAppShell(
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
                                 },
                                 onResetDefaults = {
+                                    musicPlayer.stop()
                                     val fresh = ArmaxSettings(callsign = playerProfile.callsign)
                                     settings = fresh
                                     scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(fresh) }
@@ -679,6 +834,31 @@ private fun ArmaxAppShell(
                                 onImportCustomFont = {
                                     runCatching { safPicker.launch(arrayOf("*/*")) }
                                         .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                audioOutputRouteLabel = audioRouteLabel,
+                                hasVibrator = appHaptics.hasVibrator,
+                                hasAmplitudeControl = appHaptics.hasAmplitudeControl,
+                                onImportMusicSlot = { slot ->
+                                    pendingMusicSlot = slot
+                                    pendingSfxSlot = null
+                                    runCatching { safAudioPicker.launch(arrayOf("audio/*", "*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                onPreviewMusic = { slot ->
+                                    musicPlayer.playSlot(slot, settings.audioMixConfig, selectedMode, isPreview = true)
+                                },
+                                onPauseMusic = { musicPlayer.pause(manual = true) },
+                                onImportSfxSlot = { slot ->
+                                    pendingSfxSlot = slot
+                                    pendingMusicSlot = null
+                                    runCatching { safAudioPicker.launch(arrayOf("audio/*", "*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                onPreviewSfx = { slot ->
+                                    appSfxEngine.playEvent(slot, settings.audioMixConfig, selectedMode)
+                                },
+                                onTestHaptic = { ev ->
+                                    appHaptics.pulseEvent(ev, settings.hapticsConfig)
                                 },
                             )
                             ArmaxRoute.Friends -> com.promyth74.armax.feature.lobby.FriendsSquadScreen(

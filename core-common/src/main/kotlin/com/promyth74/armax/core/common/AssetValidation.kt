@@ -9,7 +9,7 @@ enum class AssetCategory(val label: String, val allowedExtensions: Set<String>) 
     TEXTURE("TEXTURE", setOf("png", "jpg", "jpeg", "webp", "ktx2")),
     SKIN("SKIN", setOf("png", "jpg", "jpeg", "webp")),
     FONT("FONT", setOf("ttf", "otf")),
-    AUDIO("AUDIO", setOf("wav", "ogg", "mp3")),
+    AUDIO("AUDIO", setOf("wav", "ogg", "mp3", "flac")),
     UI_THEME("UI THEME", setOf("json")),
 }
 
@@ -77,6 +77,9 @@ object AssetSecurityValidator {
         }
         if (ext == "ktx2") {
             warnings += "KTX2 container accepted into catalogue; native Basis decoder planned in a future release."
+        }
+        if (ext == "flac") {
+            warnings += "FLAC playback depends on device codec support; falls back to procedural audio if unsupported."
         }
         if (ext == "gltf") {
             warnings += "Standalone .gltf may reference external .bin/texture files; prefer self-contained .glb."

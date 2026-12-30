@@ -11,7 +11,9 @@ import com.promyth74.armax.core.common.ArmaxAccentColor
 import com.promyth74.armax.core.common.ArmaxFontPreset
 import com.promyth74.armax.core.common.ArmaxLogger
 import com.promyth74.armax.core.common.ArmaxMenuTheme
+import com.promyth74.armax.core.common.AudioMixConfig
 import com.promyth74.armax.core.common.CrosshairConfig
+import com.promyth74.armax.core.common.HapticsConfig
 import com.promyth74.armax.core.common.HudLayoutConfig
 import com.promyth74.armax.core.common.HudLayoutPreset
 import com.promyth74.armax.core.common.QualityProfile
@@ -83,6 +85,9 @@ data class ArmaxSettings(
     val savedHudLayouts: List<HudLayoutConfig> = emptyList(),
     val operatorSuitId: String = "op_vanguard",
     val operatorBadge: String = "MYTH",
+    // Prompt 13 Audio, Music Import & Haptics
+    val audioMixConfig: AudioMixConfig = AudioMixConfig(),
+    val hapticsConfig: HapticsConfig = HapticsConfig(),
 ) {
     fun toScopeCustomization(): ScopeCustomization = ScopeCustomization(
         reticleStyle = reticleStyle,
@@ -156,6 +161,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val SAVED_HUD_LAYOUTS_JSON = stringPreferencesKey("saved_hud_layouts_json")
         val OPERATOR_SUIT = stringPreferencesKey("operator_suit_id")
         val OPERATOR_BADGE = stringPreferencesKey("operator_badge")
+        val AUDIO_MIX_JSON = stringPreferencesKey("audio_mix_json")
+        val HAPTICS_CONFIG_JSON = stringPreferencesKey("haptics_config_json")
     }
 
     override suspend fun readSettings(): ArmaxSettings = runCatching {
@@ -187,6 +194,21 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 runCatching { json.decodeFromString<List<HudLayoutConfig>>(raw) }.getOrNull()
             } ?: emptyList()
 
+            val loadedMaster = prefs[Keys.MASTER_VOL] ?: 0.85f
+            val loadedSfx = prefs[Keys.SFX_VOL] ?: 0.90f
+            val loadedMusic = prefs[Keys.MUSIC_VOL] ?: 0.45f
+            val loadedHaptics = prefs[Keys.HAPTICS] ?: true
+            val audioMix = prefs[Keys.AUDIO_MIX_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<AudioMixConfig>(raw).clamped() }.getOrNull()
+            } ?: AudioMixConfig(
+                masterVolume = loadedMaster.coerceIn(0f, 1f),
+                musicVolume = loadedMusic.coerceIn(0f, 1f),
+                sfxVolume = loadedSfx.coerceIn(0f, 1f),
+            )
+            val hapticsCfg = prefs[Keys.HAPTICS_CONFIG_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<HapticsConfig>(raw).clamped() }.getOrNull()
+            } ?: HapticsConfig(masterEnabled = loadedHaptics)
+
             ArmaxSettings(
                 autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
                 qualityProfile = QualityProfile.entries.firstOrNull { it.name == profileName } ?: QualityProfile.BALANCED,
@@ -201,10 +223,10 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 poseMinConfidence = prefs[Keys.POSE_MIN_CONF] ?: 0.45f,
                 showPoseOverlay = prefs[Keys.SHOW_POSE_OVERLAY] ?: true,
                 poseDelegatePreference = prefs[Keys.POSE_DELEGATE] ?: "AUTO",
-                masterVolume = prefs[Keys.MASTER_VOL] ?: 0.85f,
-                sfxVolume = prefs[Keys.SFX_VOL] ?: 0.90f,
-                musicVolume = prefs[Keys.MUSIC_VOL] ?: 0.45f,
-                hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
+                masterVolume = audioMix.masterVolume,
+                sfxVolume = audioMix.sfxVolume,
+                musicVolume = audioMix.musicVolume,
+                hapticsEnabled = hapticsCfg.masterEnabled,
                 gyroSensitivity = prefs[Keys.GYRO_SENS] ?: 1.0f,
                 adsSensitivity = prefs[Keys.ADS_SENS] ?: 0.75f,
                 adsControlMode = AdsControlMode.entries.firstOrNull { it.name == adsModeName } ?: AdsControlMode.TAP,
@@ -230,6 +252,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 savedHudLayouts = savedLayouts,
                 operatorSuitId = prefs[Keys.OPERATOR_SUIT] ?: "op_vanguard",
                 operatorBadge = prefs[Keys.OPERATOR_BADGE] ?: "MYTH",
+                audioMixConfig = audioMix,
+                hapticsConfig = hapticsCfg,
             )
         }.first()
     }.onFailure { err ->
@@ -243,6 +267,10 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
             val encodedRadar = json.encodeToString(settings.radarSettings.clamped())
             val encodedHud = json.encodeToString(settings.hudLayoutConfig)
             val encodedSavedHuds = json.encodeToString(settings.savedHudLayouts.take(6))
+            val clampedAudio = settings.audioMixConfig.clamped()
+            val clampedHaptics = settings.hapticsConfig.clamped()
+            val encodedAudioMix = json.encodeToString(clampedAudio)
+            val encodedHaptics = json.encodeToString(clampedHaptics)
             context.armaxDataStore.edit { prefs ->
                 prefs[Keys.AUTO_QUALITY] = settings.autoQualityEnabled
                 prefs[Keys.QUALITY_PROFILE] = settings.qualityProfile.name
@@ -257,10 +285,10 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.POSE_MIN_CONF] = settings.poseMinConfidence.coerceIn(0.25f, 0.85f)
                 prefs[Keys.SHOW_POSE_OVERLAY] = settings.showPoseOverlay
                 prefs[Keys.POSE_DELEGATE] = settings.poseDelegatePreference
-                prefs[Keys.MASTER_VOL] = settings.masterVolume.coerceIn(0f, 1f)
-                prefs[Keys.SFX_VOL] = settings.sfxVolume.coerceIn(0f, 1f)
-                prefs[Keys.MUSIC_VOL] = settings.musicVolume.coerceIn(0f, 1f)
-                prefs[Keys.HAPTICS] = settings.hapticsEnabled
+                prefs[Keys.MASTER_VOL] = clampedAudio.masterVolume
+                prefs[Keys.SFX_VOL] = clampedAudio.sfxVolume
+                prefs[Keys.MUSIC_VOL] = clampedAudio.musicVolume
+                prefs[Keys.HAPTICS] = clampedHaptics.masterEnabled
                 prefs[Keys.GYRO_SENS] = settings.gyroSensitivity.coerceIn(0.1f, 2.0f)
                 prefs[Keys.ADS_SENS] = settings.adsSensitivity.coerceIn(0.1f, 2.0f)
                 prefs[Keys.ADS_MODE] = settings.adsControlMode.name
@@ -286,6 +314,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.SAVED_HUD_LAYOUTS_JSON] = encodedSavedHuds
                 prefs[Keys.OPERATOR_SUIT] = settings.operatorSuitId
                 prefs[Keys.OPERATOR_BADGE] = settings.operatorBadge
+                prefs[Keys.AUDIO_MIX_JSON] = encodedAudioMix
+                prefs[Keys.HAPTICS_CONFIG_JSON] = encodedHaptics
             }
         }.onFailure { err ->
             ArmaxLogger.e("DATASTORE", "Failed to persist settings", err)

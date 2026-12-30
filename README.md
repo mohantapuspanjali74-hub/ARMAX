@@ -158,6 +158,16 @@ ARMAX/
 
 ---
 
+## Audio, Music Import & Haptics (`0.13.0-audio-music-haptics`)
+
+- **Offline SAF Audio Import:** Import your own **MP3, WAV, OGG, and FLAC** (where device codec supported) through Android Storage Access Framework — stored in app-private storage with strict script blocking and automatic fallback to built-in procedural PCM if a file is missing or unsupported.
+- **6-Bus Mixer & Mode Profiles:** Master, Music, Combat SFX, UI, Weapon, Environment, and per-event volume sliders plus automatic `ModeAudioProfiles` tuning for Battle Royale, Zombie Survival, Drone Combat, TDM, FFA, Solo Ops, and Custom LAN.
+- **5 Custom Music Slots:** `Main Menu`, `Lobby`, `Match BGM`, `Victory`, and `Defeat` with Import/Replace, Play/Preview, Pause, Loop toggle, Slot Volume, and Reset — route-synced in `MainActivity` with `AudioFocusRequest` ducking/pause and live `AudioDeviceCallback` output badge (`SPEAKER`, `HEADPHONES`, `BLUETOOTH`, `USB AUDIO`).
+- **18 Custom SFX Slots & Overlap Cap:** Hybrid `ProceduralSoundPoolEngine` (`32` synthesized PCM cues + bounded `16`-sample LRU `SoundPool` and `6`-voice overlap cap).
+- **10-Event Patterned Haptics:** `Weapon Fire`, `Hit Confirm`, `Critical Hit`, `Take Damage`, `Explosion`, `Reload Complete`, `UI Button`, `Victory`, `Defeat`, and `Countdown` with Master toggle, Intensity (`20%–100%`), 6 waveform patterns, `TEST` button, and runtime vibrator/amplitude detection.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

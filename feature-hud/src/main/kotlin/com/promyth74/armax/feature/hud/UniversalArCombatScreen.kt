@@ -142,6 +142,8 @@ fun UniversalArCombatScreen(
     hudLayout: com.promyth74.armax.core.common.HudLayoutConfig = com.promyth74.armax.core.common.HudLayoutConfig.forPreset(com.promyth74.armax.core.common.HudLayoutPreset.TACTICAL_2_FINGER),
     onOpenHudEditor: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    audioMixConfig: com.promyth74.armax.core.common.AudioMixConfig = com.promyth74.armax.core.common.AudioMixConfig(masterVolume = 1f, sfxVolume = sfxVolume),
+    hapticsConfig: com.promyth74.armax.core.common.HapticsConfig = com.promyth74.armax.core.common.HapticsConfig(masterEnabled = hapticsEnabled),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -252,16 +254,30 @@ fun UniversalArCombatScreen(
     // Magnified pose landmarks matching the exact GLES optical crop `centered = (uv - 0.5) / uZoom + 0.5`
     val magnifiedPeople = poseSnapshot.trackedPeople.map { it.magnifiedForZoom(currentZoom) }
 
+    fun playSlot(
+        slot: com.promyth74.armax.core.common.AudioEventSlot,
+        fallbackCue: SfxCue? = null,
+        pitchScale: Float = 1.0f,
+    ) {
+        audioEngine.playEvent(slot, audioMixConfig, gameMode, fallbackCue, pitchScale)
+    }
+
+    fun pulse(event: com.promyth74.armax.core.common.HapticEvent, strength: Float = 1.0f) {
+        haptics.pulseEvent(event, hapticsConfig, strength)
+    }
+
     fun setAdsTarget(enabled: Boolean) {
         if (enabled == adsActive) return
         adsActive = enabled
-        audioEngine.playSfx(if (enabled) SfxCue.SCOPE_IN else SfxCue.SCOPE_OUT, sfxVolume)
+        playSlot(com.promyth74.armax.core.common.AudioEventSlot.UI_INTERACTION, if (enabled) SfxCue.SCOPE_IN else SfxCue.SCOPE_OUT)
+        pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.7f)
     }
 
     fun cycleVariableZoom() {
         if (!scopeDef.isVariableZoom) return
         zoomStepIdx = (safeZoomIdx + 1) % scopeDef.zoomSteps.size
-        audioEngine.playSfx(SfxCue.SCOPE_ZOOM_TICK, sfxVolume)
+        playSlot(com.promyth74.armax.core.common.AudioEventSlot.UI_INTERACTION, SfxCue.SCOPE_ZOOM_TICK)
+        pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.6f)
     }
 
     // Reset zoom step when switching weapons/optics
@@ -306,8 +322,12 @@ fun UniversalArCombatScreen(
     fun handleFiredShot(shot: FireAttemptResult, now: Long) {
         muzzleFlashAlpha = if (reducedFlashEnabled) 0.35f else (0.78f * shot.weapon.muzzle.flashScale).coerceAtMost(1.0f)
         recoilKick = (shot.recoilKick * 1.4f).coerceIn(0.45f, 1.35f)
-        haptics.pulseFire(hapticsEnabled, shot.recoilKick)
-        audioEngine.playSfx(mapSfx(shot.weapon.sfxId), volume = sfxVolume, pitchScale = shot.weapon.sfxPitchScale)
+        pulse(com.promyth74.armax.core.common.HapticEvent.WEAPON_FIRE, shot.recoilKick)
+        playSlot(com.promyth74.armax.core.common.AudioEventSlot.WEAPON_FIRE, mapSfx(shot.weapon.sfxId), shot.weapon.sfxPitchScale)
+        if (shot.splashRadiusNorm > 0f) {
+            playSlot(com.promyth74.armax.core.common.AudioEventSlot.EXPLOSION, SfxCue.EXPLOSION)
+            pulse(com.promyth74.armax.core.common.HapticEvent.EXPLOSION, 1.2f)
+        }
 
         val muzzleNx = if (adsActive) 0.50f else 0.70f
         val muzzleNy = if (adsActive) 0.72f else 0.75f
@@ -351,15 +371,18 @@ fun UniversalArCombatScreen(
                     val elim = matchAuthority.submitHit(hitEvent)
                     hitMarkerColor = if (hitEvent.isCrit) ArmaxColors.Amber else Color.White
                     hitMarkerAlpha = 1.0f
-                    haptics.pulseHit(hapticsEnabled, hitEvent.isCrit)
+                    pulse(if (hitEvent.isCrit) com.promyth74.armax.core.common.HapticEvent.CRITICAL_HIT else com.promyth74.armax.core.common.HapticEvent.HIT_CONFIRM)
                     score += if (hitEvent.isCrit) 150 else 75
                     if (elim != null) {
-                        audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.KILL_NOTIFY, SfxCue.TAG_ELIMINATED)
                         particleEngine.spawnElimination(0.5f, 0.5f)
                         lastElimination = elim
                         lastEliminationAtMs = now
                     } else {
-                        audioEngine.playSfx(if (hitEvent.isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                        playSlot(
+                            if (hitEvent.isCrit) com.promyth74.armax.core.common.AudioEventSlot.HEADSHOT else com.promyth74.armax.core.common.AudioEventSlot.HIT_MARKER,
+                            if (hitEvent.isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER,
+                        )
                         particleEngine.spawnHit(0.5f, 0.5f, isCrit = hitEvent.isCrit)
                     }
                     emitPopup(
@@ -394,14 +417,17 @@ fun UniversalArCombatScreen(
                 combatEngine.recordHitConfirmed()
                 hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
                 hitMarkerAlpha = 1.0f
-                haptics.pulseHit(hapticsEnabled, isCrit)
+                pulse(if (isCrit) com.promyth74.armax.core.common.HapticEvent.CRITICAL_HIT else com.promyth74.armax.core.common.HapticEvent.HIT_CONFIRM)
                 if (killedEntry != null) {
-                    audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                    playSlot(com.promyth74.armax.core.common.AudioEventSlot.KILL_NOTIFY, SfxCue.TAG_ELIMINATED)
                     particleEngine.spawnElimination(proj.screenX, proj.screenY)
                     emitPopup(if (enemy.kind.isBoss) "BOSS ELIMINATED!" else "ELIMINATED ${enemy.name}", ArmaxColors.Amber)
                     score = modeEngine.playerScore
                 } else {
-                    audioEngine.playSfx(if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                    playSlot(
+                        if (isCrit) com.promyth74.armax.core.common.AudioEventSlot.HEADSHOT else com.promyth74.armax.core.common.AudioEventSlot.HIT_MARKER,
+                        if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER,
+                    )
                     particleEngine.spawnHit(proj.screenX, proj.screenY, isCrit = isCrit)
                     emitPopup(if (isCrit) "CRIT!" else "HIT", hitMarkerColor)
                 }
@@ -423,21 +449,24 @@ fun UniversalArCombatScreen(
             val dmg = if (isCrit) (shotStats.damage * shot.stats.headshotMultiplier).toInt() else shotStats.damage
             hitMarkerColor = if (isCrit) ArmaxColors.Amber else Color.White
             hitMarkerAlpha = 1.0f
-            haptics.pulseHit(hapticsEnabled, isCrit)
+            pulse(if (isCrit) com.promyth74.armax.core.common.HapticEvent.CRITICAL_HIT else com.promyth74.armax.core.common.HapticEvent.HIT_CONFIRM)
             score += if (isCrit) 150 else 75
             emitPopup(if (isCrit) "CRIT $dmg" else "$dmg", hitMarkerColor)
             val idx = targets.indexOfFirst { it.id == droneHit.target.id }
             if (idx >= 0) {
                 val nextHp = targets[idx].hp - dmg
                 if (nextHp <= 0) {
-                    audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                    playSlot(com.promyth74.armax.core.common.AudioEventSlot.KILL_NOTIFY, SfxCue.TAG_ELIMINATED)
                     particleEngine.spawnElimination(droneHit.screenX, droneHit.screenY)
                     val newBearing = ((targets[idx].bearingDeg + 115f) % 360f) - 180f
                     targets[idx] = targets[idx].copy(bearingDeg = newBearing, hp = targets[idx].maxHp)
                     lastElimination = EliminationNotification(idx + 1, TeamSide.NONE, if (isCrit) CombatHitZone.HEAD else CombatHitZone.TORSO, now, "DRONE ELIMINATED • +150")
                     lastEliminationAtMs = now
                 } else {
-                    audioEngine.playSfx(if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER, sfxVolume)
+                    playSlot(
+                        if (isCrit) com.promyth74.armax.core.common.AudioEventSlot.HEADSHOT else com.promyth74.armax.core.common.AudioEventSlot.HIT_MARKER,
+                        if (isCrit) SfxCue.HEADSHOT_PING else SfxCue.HIT_MARKER,
+                    )
                     particleEngine.spawnHit(droneHit.screenX, droneHit.screenY, isCrit = isCrit)
                     targets[idx] = targets[idx].copy(hp = nextHp)
                 }
@@ -461,10 +490,10 @@ fun UniversalArCombatScreen(
                 handleFiredShot(attempt, now)
             }
             FireAttemptStatus.EMPTY_MAG -> {
-                audioEngine.playSfx(SfxCue.DRY_FIRE, sfxVolume)
+                playSlot(com.promyth74.armax.core.common.AudioEventSlot.WEAPON_FIRE, SfxCue.DRY_FIRE)
                 emitPopup("EMPTY — RELOAD", ArmaxColors.Amber)
                 combatEngine.startReload()
-                audioEngine.playSfx(SfxCue.RELOAD, sfxVolume)
+                playSlot(com.promyth74.armax.core.common.AudioEventSlot.RELOAD, SfxCue.RELOAD)
                 combatUiTick += 1L
             }
             FireAttemptStatus.RELOADING -> emitPopup("RELOADING...", ArmaxColors.Cyan)
@@ -511,6 +540,9 @@ fun UniversalArCombatScreen(
     // 60 Hz UI animation, smooth ADS easing, match mode simulation, weapon timers, burst queue, particle physics & IMU loop
     LaunchedEffect(modeEngine) {
         var lanInputDiv = 0
+        var lastPhase = modeEngine.phase
+        var lastCountdownSec = -1
+        var wasReloading = false
         while (true) {
             val now = System.currentTimeMillis()
             val dt = 0.016f
@@ -519,11 +551,30 @@ fun UniversalArCombatScreen(
             if (!isPaused) {
                 modeEngine.step(dt, now)
             }
+            if (modeEngine.phase != lastPhase) {
+                if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.ACTIVE) {
+                    playSlot(com.promyth74.armax.core.common.AudioEventSlot.MATCH_START, SfxCue.MATCH_START)
+                    pulse(com.promyth74.armax.core.common.HapticEvent.COUNTDOWN, 1.0f)
+                }
+                lastPhase = modeEngine.phase
+            }
+            if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.COUNTDOWN) {
+                val secLeft = kotlin.math.ceil(modeEngine.countdownSec.toDouble()).toInt()
+                if (secLeft > 0 && secLeft != lastCountdownSec) {
+                    lastCountdownSec = secLeft
+                    playSlot(com.promyth74.armax.core.common.AudioEventSlot.COUNTDOWN, SfxCue.COUNTDOWN_TICK)
+                    pulse(com.promyth74.armax.core.common.HapticEvent.COUNTDOWN, 0.7f)
+                }
+            }
             if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.FINISHED && !completionReported) {
                 completionReported = true
                 val rw = modeEngine.rewards
+                val outcomeLabel = rw?.outcomeLabel ?: "COMPLETE"
+                val isVictory = outcomeLabel.contains("VICTORY", ignoreCase = true) || outcomeLabel.contains("WIN", ignoreCase = true) || outcomeLabel.contains("#1")
+                playSlot(com.promyth74.armax.core.common.AudioEventSlot.MATCH_END, SfxCue.MATCH_END)
+                pulse(if (isVictory) com.promyth74.armax.core.common.HapticEvent.VICTORY else com.promyth74.armax.core.common.HapticEvent.DEFEAT)
                 onMatchCompleted?.invoke(
-                    rw?.outcomeLabel ?: "COMPLETE",
+                    outcomeLabel,
                     modeEngine.playerScore,
                     modeEngine.playerKills,
                     modeEngine.playerDeaths,
@@ -552,7 +603,13 @@ fun UniversalArCombatScreen(
                 else -> adsBlend
             }
 
+            val isReloadingNow = combatEngine.reloadProgress > 0f
             val burstShot = combatEngine.tick(dtSec = dt, nowMs = now, isAds = adsActive)
+            val isReloadingAfter = combatEngine.reloadProgress > 0f
+            if (wasReloading && !isReloadingAfter && combatEngine.activeSlot.magAmmo > 0) {
+                pulse(com.promyth74.armax.core.common.HapticEvent.RELOAD_COMPLETE)
+            }
+            wasReloading = isReloadingNow || isReloadingAfter
             if (burstShot != null && burstShot.status == FireAttemptStatus.FIRED) {
                 handleFiredShot(burstShot, now)
             }
@@ -956,13 +1013,15 @@ fun UniversalArCombatScreen(
                 onToggleScoreboard = { showScoreboard = !showScoreboard },
                 onCollectLoot = { lootId ->
                     if (modeEngine.collectLoot(lootId)) {
-                        audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.ITEM_PICKUP, SfxCue.ITEM_PICKUP)
+                        pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.7f)
                         combatUiTick += 1L
                     }
                 },
                 onHeal = { item ->
                     if (modeEngine.useHealItem(item)) {
-                        audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.HEALING, SfxCue.HEAL_COMPLETE)
+                        pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.8f)
                         emitPopup("USING ${item.label.uppercase()} (${item.channelSeconds}s)", ArmaxColors.Cyan)
                         combatUiTick += 1L
                     }
@@ -1149,7 +1208,8 @@ fun UniversalArCombatScreen(
                 HudControlPill("RESPAWN", true) {
                     combatEngine.respawn()
                     glViewRef?.arRenderer?.setBlasterBuild(combatEngine.activeSlot.build)
-                    audioEngine.playSfx(SfxCue.HEAL_COMPLETE, sfxVolume)
+                    playSlot(com.promyth74.armax.core.common.AudioEventSlot.REVIVING, SfxCue.REVIVE_TICK)
+                    pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.9f)
                     emitPopup("RESPAWNED", ArmaxColors.Cyan)
                     combatUiTick += 1L
                 }
@@ -1163,17 +1223,20 @@ fun UniversalArCombatScreen(
                     val state = combatEngine.applyIncomingDamage(35)
                     modeEngine.applyDamageToPlayer(35)
                     damageVignetteAlpha = 0.9f
+                    pulse(com.promyth74.armax.core.common.HapticEvent.TAKE_DAMAGE)
                     if (state == LifeState.ELIMINATED || modeEngine.playerLifeState == LifeState.ELIMINATED) {
-                        audioEngine.playSfx(SfxCue.TAG_ELIMINATED, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.KILL_NOTIFY, SfxCue.TAG_ELIMINATED)
                         emitPopup("ELIMINATED!", ArmaxColors.Crimson)
                     } else if (modeEngine.playerDowned) {
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.ENEMY_SOUND, SfxCue.ENEMY_ALERT)
                         emitPopup("KNOCKED (DBNO)!", ArmaxColors.Amber)
                     }
                     combatUiTick += 1L
                 }
                 HudControlPill("SWAP ${secondaryWeapon.code}", false) {
                     if (combatEngine.switchWeapon()) {
-                        audioEngine.playSfx(SfxCue.WEAPON_SWITCH, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.WEAPON_SWITCH, SfxCue.WEAPON_SWITCH)
+                        pulse(com.promyth74.armax.core.common.HapticEvent.UI_BUTTON, 0.6f)
                         glViewRef?.arRenderer?.setBlasterBuild(combatEngine.activeSlot.build)
                         combatUiTick += 1L
                     }
@@ -1185,7 +1248,7 @@ fun UniversalArCombatScreen(
                 }
                 HudControlPill(reloadLabel, activeSlot.isEmpty || combatEngine.reloadProgress > 0f) {
                     if (combatEngine.startReload()) {
-                        audioEngine.playSfx(SfxCue.RELOAD, sfxVolume)
+                        playSlot(com.promyth74.armax.core.common.AudioEventSlot.RELOAD, SfxCue.RELOAD)
                         combatUiTick += 1L
                     }
                 }
