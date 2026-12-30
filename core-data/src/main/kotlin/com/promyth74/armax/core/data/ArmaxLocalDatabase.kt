@@ -1012,8 +1012,222 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         runCatching { writableDatabase.delete("friends_squad", "id = ?", arrayOf(id.toString())) }
     }
 
+    fun exportBackupJson(): String {
+        val profile = getOrCreateProfile()
+        val survival = getSurvivalStats()
+        val wallet = getWalletBalance()
+        val meta = getEconomyMeta()
+        val loadouts = listLoadoutPresets()
+        val mastery = listWeaponMastery()
+        val crates = listCrateBalances()
+        val unlocks = listOwnedUnlocks().toList()
+        val claimed = listClaimedRewards().toList()
+        val payload = SaveBackupPayload(
+            version = 1,
+            exportedAtMs = System.currentTimeMillis(),
+            callsign = profile.callsign,
+            totalXp = profile.totalXp,
+            matchesPlayed = profile.matchesPlayed,
+            wins = profile.wins,
+            kills = profile.kills,
+            bestSoloWave = profile.bestSoloWave,
+            arCoins = wallet.arCoins,
+            diamonds = wallet.diamonds,
+            blasterTokens = wallet.blasterTokens,
+            passPoints = meta.passPoints,
+            loginStreakDay = meta.loginStreakDay,
+            lastLoginEpochDay = meta.lastLoginEpochDay,
+            cratesOpened = meta.cratesOpened,
+            medsUsed = survival.medsUsed,
+            revivesCompleted = survival.revivesCompleted,
+            recallsUsed = survival.recallsUsed,
+            cratesLooted = survival.cratesLooted,
+            ownedUnlocks = unlocks,
+            claimedRewards = claimed,
+            crateBalances = crates,
+            weaponMasteryXp = mastery.associate { it.weaponId to it.xp },
+            weaponMasteryKills = mastery.associate { it.weaponId to it.kills },
+            savedBuildCount = loadouts.size,
+        )
+        val body = json.encodeToString(payload)
+        val checksum = EconomyValidator.computeWalletChecksum(
+            payload.arCoins + payload.totalXp.toInt(),
+            payload.diamonds + payload.kills,
+            payload.blasterTokens + payload.ownedUnlocks.size,
+        )
+        return json.encodeToString(SignedSaveBackup(body, checksum))
+    }
+
+    fun restoreBackupJson(rawJson: String): Boolean {
+        if (rawJson.isBlank() || rawJson.length > 2_000_000) return false
+        val signed = runCatching { json.decodeFromString<SignedSaveBackup>(rawJson) }.getOrNull() ?: return false
+        val payload = runCatching { json.decodeFromString<SaveBackupPayload>(signed.payloadJson) }.getOrNull() ?: return false
+        val expectedSum = EconomyValidator.computeWalletChecksum(
+            payload.arCoins + payload.totalXp.toInt(),
+            payload.diamonds + payload.kills,
+            payload.blasterTokens + payload.ownedUnlocks.size,
+        )
+        if (expectedSum != signed.checksum) {
+            ArmaxLogger.w("BACKUP", "Rejected backup restore: checksum mismatch (corrupted or tampered file).")
+            return false
+        }
+        if (payload.arCoins < 0 || payload.diamonds < 0 || payload.blasterTokens < 0 || payload.totalXp < 0L) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            db.update(
+                "player_profile",
+                ContentValues().apply {
+                    put("callsign", payload.callsign.trim().take(16).ifBlank { "MYTH_OP" })
+                    put("total_xp", payload.totalXp.coerceAtLeast(0L))
+                    put("matches_played", payload.matchesPlayed.coerceAtLeast(0))
+                    put("wins", payload.wins.coerceAtLeast(0))
+                    put("kills", payload.kills.coerceAtLeast(0))
+                    put("best_solo_wave", payload.bestSoloWave.coerceAtLeast(0))
+                    put("updated_at_ms", now)
+                },
+                "id = ?",
+                arrayOf("1"),
+            )
+            val walletSum = EconomyValidator.computeWalletChecksum(payload.arCoins, payload.diamonds, payload.blasterTokens)
+            db.insertWithOnConflict(
+                "wallet_state",
+                null,
+                ContentValues().apply {
+                    put("id", 1)
+                    put("credits", payload.arCoins.coerceIn(0, EconomyValidator.MAX_BALANCE))
+                    put("shards", payload.diamonds.coerceIn(0, EconomyValidator.MAX_BALANCE))
+                    put("blaster_tokens", payload.blasterTokens.coerceIn(0, EconomyValidator.MAX_BALANCE))
+                    put("checksum", walletSum)
+                    put("updated_at_ms", now)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.insertWithOnConflict(
+                "economy_meta",
+                null,
+                ContentValues().apply {
+                    put("id", 1)
+                    put("pass_points", payload.passPoints.coerceAtLeast(0L))
+                    put("login_streak_day", payload.loginStreakDay.coerceIn(0, 7))
+                    put("last_login_epoch_day", payload.lastLoginEpochDay)
+                    put("crates_opened", payload.cratesOpened.coerceAtLeast(0))
+                    put("updated_at_ms", now)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.insertWithOnConflict(
+                "survival_stats",
+                null,
+                ContentValues().apply {
+                    put("id", 1)
+                    put("meds_used", payload.medsUsed.coerceAtLeast(0))
+                    put("revives_completed", payload.revivesCompleted.coerceAtLeast(0))
+                    put("recalls_used", payload.recallsUsed.coerceAtLeast(0))
+                    put("crates_looted", payload.cratesLooted.coerceAtLeast(0))
+                    put("updated_at_ms", now)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            payload.ownedUnlocks.forEach { itemId ->
+                db.insertWithOnConflict(
+                    "owned_unlocks",
+                    null,
+                    ContentValues().apply {
+                        put("item_id", itemId)
+                        put("category", "RESTORED")
+                        put("unlocked_at_ms", now)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+            }
+            payload.claimedRewards.forEach { key ->
+                db.insertWithOnConflict(
+                    "claimed_rewards",
+                    null,
+                    ContentValues().apply {
+                        put("reward_key", key)
+                        put("claimed_at_ms", now)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+            }
+            payload.crateBalances.forEach { (crateId, qty) ->
+                db.insertWithOnConflict(
+                    "reward_crates",
+                    null,
+                    ContentValues().apply {
+                        put("crate_id", crateId)
+                        put("quantity", qty.coerceAtLeast(0))
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+            payload.weaponMasteryXp.forEach { (wid, xp) ->
+                db.insertWithOnConflict(
+                    "weapon_mastery",
+                    null,
+                    ContentValues().apply {
+                        put("weapon_id", wid)
+                        put("xp", xp.coerceAtLeast(0L))
+                        put("kills", (payload.weaponMasteryKills[wid] ?: 0).coerceAtLeast(0))
+                        put("matches", 1)
+                        put("updated_at_ms", now)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE,
+                )
+            }
+            db.setTransactionSuccessful()
+            ArmaxLogger.i("BACKUP", "Restored verified offline save backup (${payload.callsign}, Lv.${XpProgression.levelForXp(payload.totalXp)})")
+            true
+        } catch (t: Throwable) {
+            ArmaxLogger.e("BACKUP", "Backup restore transaction failed", t)
+            false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     companion object {
         const val DATABASE_NAME = "armax_local.db"
         const val DATABASE_VERSION = 1
     }
 }
+
+@kotlinx.serialization.Serializable
+data class SaveBackupPayload(
+    val version: Int = 1,
+    val exportedAtMs: Long = 0L,
+    val callsign: String = "MYTH_OP",
+    val totalXp: Long = 0L,
+    val matchesPlayed: Int = 0,
+    val wins: Int = 0,
+    val kills: Int = 0,
+    val bestSoloWave: Int = 0,
+    val arCoins: Int = 0,
+    val diamonds: Int = 0,
+    val blasterTokens: Int = 0,
+    val passPoints: Long = 0L,
+    val loginStreakDay: Int = 0,
+    val lastLoginEpochDay: Long = -1L,
+    val cratesOpened: Int = 0,
+    val medsUsed: Int = 0,
+    val revivesCompleted: Int = 0,
+    val recallsUsed: Int = 0,
+    val cratesLooted: Int = 0,
+    val ownedUnlocks: List<String> = emptyList(),
+    val claimedRewards: List<String> = emptyList(),
+    val crateBalances: Map<String, Int> = emptyMap(),
+    val weaponMasteryXp: Map<String, Long> = emptyMap(),
+    val weaponMasteryKills: Map<String, Int> = emptyMap(),
+    val savedBuildCount: Int = 0,
+)
+
+@kotlinx.serialization.Serializable
+data class SignedSaveBackup(
+    val payloadJson: String,
+    val checksum: String,
+)

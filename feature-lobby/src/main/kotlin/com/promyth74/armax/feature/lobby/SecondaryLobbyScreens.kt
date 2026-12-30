@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -415,7 +416,50 @@ fun ProfileScreen(
                 color = ArmaxColors.TextSecondary,
                 fontSize = 10.sp,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            // Offline QR Player Profile Card (zero private credentials)
+            val profileQr = remember(profile.callsign, profile.level, profile.totalXp, profile.kills, profile.wins) {
+                runCatching {
+                    com.promyth74.armax.core.network.ProfileQrCodec.generateQrMatrix(
+                        callsign = profile.callsign,
+                        level = profile.level,
+                        totalXp = profile.totalXp,
+                        kills = profile.kills,
+                        wins = profile.wins,
+                        sizePx = 33,
+                    )
+                }.getOrNull()
+            }
+            if (profileQr != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(ArmaxColors.SurfaceElevated).padding(8.dp),
+                ) {
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(3.dp)).background(Color.White).padding(3.dp),
+                    ) {
+                        val cw = size.width / profileQr.width.toFloat()
+                        val ch = size.height / profileQr.height.toFloat()
+                        for (y in 0 until profileQr.height) {
+                            for (x in 0 until profileQr.width) {
+                                if (profileQr.isDark(x, y)) {
+                                    drawRect(
+                                        Color.Black,
+                                        topLeft = androidx.compose.ui.geometry.Offset(x * cw, y * ch),
+                                        size = androidx.compose.ui.geometry.Size(cw + 0.3f, ch + 0.3f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column {
+                        Text("QR PLAYER CARD (OFFLINE)", color = ArmaxColors.Cyan, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                        Text("${profile.callsign} • LV.${profile.level}", color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("ARMAX-P1 • Shareable locally w/ zero private data", color = ArmaxColors.TextMuted, fontSize = 7.sp)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
             Text("RECENT MATCHES", color = ArmaxColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             if (recentMatches.isEmpty()) {
                 Text("No offline matches recorded yet.", color = ArmaxColors.TextMuted, fontSize = 10.sp)

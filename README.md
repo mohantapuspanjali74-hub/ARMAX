@@ -177,13 +177,24 @@ ARMAX/
 
 ---
 
+## Final Release (`v1.0.0` — `versionCode 15`)
+
+- **New in v1.0.0:** Signed JSON **Local Save Backup & Restore**, offline **QR Player Profile Card (`ARMAX-P1:`)**, **Power-Saving Mode** (forces `LOW` 30 FPS), **High-Contrast Accessibility HUD**, full **`PRO.MYTH.74` Credits & OSS Licenses**, `app/proguard-rules.pro`, and optional env-based release signing (`ARMAX_KEYSTORE_*`).
+- **Release Docs:** [`docs/INSTALLATION_AND_BUILD_GUIDE.md`](docs/INSTALLATION_AND_BUILD_GUIDE.md) · [`docs/FEATURE_COMPLETION_AND_QA_REPORT.md`](docs/FEATURE_COMPLETION_AND_QA_REPORT.md) · [`docs/ECONOMY_AND_PROGRESSION.md`](docs/ECONOMY_AND_PROGRESSION.md) · [`docs/AUDIO_MUSIC_AND_HAPTICS.md`](docs/AUDIO_MUSIC_AND_HAPTICS.md) · [`docs/UI_AND_CUSTOMIZATION_SYSTEM.md`](docs/UI_AND_CUSTOMIZATION_SYSTEM.md)
+- **Verified Outputs:** **26 test classes / 83 tests / 0 failures**, `ARMAX-v1.0.0-debug.apk` (`121,022,770` B), `ARMAX-v1.0.0-release-unsigned.apk` (`102,928,111` B).
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):
 
 ```bash
-# Run all 8 unit test suites and assemble debug APK
-./scripts/verify.sh
+# Run all unit tests
+./gradlew --no-daemon :core-common:test :core-game:test :core-network:test testDebugUnitTest
+
+# Assemble debug & release APKs
+./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
 ```
 
 *Created and maintained by **PRO.MYTH.74**.*

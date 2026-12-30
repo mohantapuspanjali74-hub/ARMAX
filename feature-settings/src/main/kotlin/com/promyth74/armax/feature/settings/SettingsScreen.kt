@@ -103,6 +103,9 @@ fun SettingsScreen(
     onImportSfxSlot: (AudioEventSlot) -> Unit = {},
     onPreviewSfx: (AudioEventSlot) -> Unit = {},
     onTestHaptic: (HapticEvent) -> Unit = {},
+    backupStatus: String = "",
+    onExportBackup: () -> Unit = {},
+    onRestoreBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var activeTab by remember(initialTabName) {
@@ -363,6 +366,24 @@ fun SettingsScreen(
                         subtitle = "Soften muzzle/damage strobe intensity for visual comfort.",
                         checked = settings.reducedFlashEnabled,
                     ) { onUpdateSettings(settings.copy(reducedFlashEnabled = it)) }
+                    ToggleRow(
+                        title = "POWER-SAVING MODE",
+                        subtitle = "Caps target to LOW 30 FPS to extend battery on OPPO F11 & long LAN sessions.",
+                        checked = settings.powerSavingMode,
+                    ) { on ->
+                        onUpdateSettings(
+                            settings.copy(
+                                powerSavingMode = on,
+                                autoQualityEnabled = if (on) false else settings.autoQualityEnabled,
+                                qualityProfile = if (on) QualityProfile.LOW else settings.qualityProfile,
+                            ),
+                        )
+                    }
+                    ToggleRow(
+                        title = "HIGH-CONTRAST ACCESSIBILITY HUD",
+                        subtitle = "Boosts UI contrast & readability in bright outdoor AR environments.",
+                        checked = settings.highContrastHud,
+                    ) { onUpdateSettings(settings.copy(highContrastHud = it)) }
                 }
                 SettingsTab.CONTROLS -> {
                     Text("ADS CONTROL MODE", color = ArmaxColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -903,6 +924,26 @@ fun SettingsScreen(
                     ) {
                         Text("IMPORT ASSET VIA SAF (.GLB / .OBJ / .PNG / .WAV / .TTF)", fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
+                    Text("LOCAL SAVE BACKUP & RESTORE (SIGNED JSON)", color = ArmaxColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onExportBackup,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E5C45), contentColor = Color.White),
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text("EXPORT SAVE BACKUP", fontSize = 9.sp, fontWeight = FontWeight.Black)
+                        }
+                        Button(
+                            onClick = onRestoreBackup,
+                            colors = ButtonDefaults.buttonColors(containerColor = ArmaxColors.SurfaceElevated, contentColor = ArmaxColors.Amber),
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text("RESTORE BACKUP", fontSize = 9.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    if (backupStatus.isNotBlank()) {
+                        Text(backupStatus, color = Color(0xFF3DDC84), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                     Text("MESHY SOURCE-TO-PRODUCTION CHECKLIST (9 STEPS)", color = ArmaxColors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = AssetSecurityValidator.meshyPostProcessSteps.joinToString("\n"),
@@ -911,12 +952,23 @@ fun SettingsScreen(
                     )
                 }
                 SettingsTab.ABOUT -> {
-                    Text(ArmaxIdentity.APP_NAME, color = ArmaxColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                    Text("Developer: ${ArmaxIdentity.DEVELOPER}", color = ArmaxColors.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("Version: ${ArmaxIdentity.VERSION_NAME} (code ${ArmaxIdentity.VERSION_CODE})", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
-                    Text("Package: ${ArmaxIdentity.APPLICATION_ID}", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
-                    Text("Primary Renderer: OpenGL ES 3.0 + CameraX OES + Jetpack Compose", color = ArmaxColors.Cyan, fontSize = 12.sp)
-                    Text("Offline-first • ARCore Optional • Landscape Only", color = ArmaxColors.TextSecondary, fontSize = 11.sp)
+                    Text(ArmaxIdentity.APP_NAME, color = ArmaxColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                    Text("Developed by: ${ArmaxIdentity.DEVELOPER}", color = ArmaxColors.Amber, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                    Text("Release: v${ArmaxIdentity.VERSION_NAME} (build ${ArmaxIdentity.VERSION_CODE})", color = ArmaxColors.TextSecondary, fontSize = 12.sp)
+                    Text("Package: ${ArmaxIdentity.APPLICATION_ID}", color = ArmaxColors.TextSecondary, fontSize = 11.sp)
+                    Text("Renderer: OpenGL ES 3.0 + CameraX OES + Jetpack Compose", color = ArmaxColors.Cyan, fontSize = 11.sp)
+                    Text("Mode: 100% Offline-First • ARCore Optional • Landscape Only • Zero Ads / Zero Real Money", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                    Text("CREDITS & OPEN-SOURCE LICENSES", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 6.dp))
+                    Text(
+                        text = "• Game Design, Architecture & Integration: ${ArmaxIdentity.DEVELOPER}\n" +
+                            "• 3D Assets: Kenney Blaster Kit (CC0 1.0), Quaternius Guns Pack (CC0 1.0)\n" +
+                            "• Offline Pose Detection: Google MediaPipe Tasks Vision (Apache-2.0)\n" +
+                            "• Camera & UI: AndroidX CameraX, Jetpack Compose, Material3, DataStore (Apache-2.0)\n" +
+                            "• Offline QR Pairing & Profile Cards: ZXing Core (Apache-2.0)\n" +
+                            "• Full attribution ledger: docs/ASSET_LICENSES.md",
+                        color = ArmaxColors.TextMuted,
+                        fontSize = 9.sp,
+                    )
                 }
             }
         }

@@ -88,6 +88,9 @@ data class ArmaxSettings(
     // Prompt 13 Audio, Music Import & Haptics
     val audioMixConfig: AudioMixConfig = AudioMixConfig(),
     val hapticsConfig: HapticsConfig = HapticsConfig(),
+    // Prompt 15 Power-Saving & Accessibility
+    val powerSavingMode: Boolean = false,
+    val highContrastHud: Boolean = false,
 ) {
     fun toScopeCustomization(): ScopeCustomization = ScopeCustomization(
         reticleStyle = reticleStyle,
@@ -163,6 +166,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val OPERATOR_BADGE = stringPreferencesKey("operator_badge")
         val AUDIO_MIX_JSON = stringPreferencesKey("audio_mix_json")
         val HAPTICS_CONFIG_JSON = stringPreferencesKey("haptics_config_json")
+        val POWER_SAVING = booleanPreferencesKey("power_saving_mode")
+        val HIGH_CONTRAST_HUD = booleanPreferencesKey("high_contrast_hud")
     }
 
     override suspend fun readSettings(): ArmaxSettings = runCatching {
@@ -254,6 +259,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 operatorBadge = prefs[Keys.OPERATOR_BADGE] ?: "MYTH",
                 audioMixConfig = audioMix,
                 hapticsConfig = hapticsCfg,
+                powerSavingMode = prefs[Keys.POWER_SAVING] ?: false,
+                highContrastHud = prefs[Keys.HIGH_CONTRAST_HUD] ?: false,
             )
         }.first()
     }.onFailure { err ->
@@ -316,6 +323,8 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.OPERATOR_BADGE] = settings.operatorBadge
                 prefs[Keys.AUDIO_MIX_JSON] = encodedAudioMix
                 prefs[Keys.HAPTICS_CONFIG_JSON] = encodedHaptics
+                prefs[Keys.POWER_SAVING] = settings.powerSavingMode
+                prefs[Keys.HIGH_CONTRAST_HUD] = settings.highContrastHud
             }
         }.onFailure { err ->
             ArmaxLogger.e("DATASTORE", "Failed to persist settings", err)

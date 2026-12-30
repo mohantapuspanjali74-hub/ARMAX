@@ -160,6 +160,33 @@ object QrPairingCodec {
 }
 
 /**
+ * Offline QR-based Player Profile encoder/decoder (zero private credentials or network access).
+ * Format: ARMAX-P1:callsign|level|xp|kills|wins
+ */
+object ProfileQrCodec {
+    private const val PREFIX = "ARMAX-P1:"
+
+    fun encode(callsign: String, level: Int, totalXp: Long, kills: Int, wins: Int): String {
+        val clean = LanValidators.sanitizeCallsign(callsign)
+        return "$PREFIX$clean|${level.coerceAtLeast(1)}|${totalXp.coerceAtLeast(0L)}|${kills.coerceAtLeast(0)}|${wins.coerceAtLeast(0)}"
+    }
+
+    fun generateQrMatrix(callsign: String, level: Int, totalXp: Long, kills: Int, wins: Int, sizePx: Int = 41): LanQrMatrix {
+        val text = encode(callsign, level, totalXp, kills, wins)
+        val bitMatrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, sizePx, sizePx, mapOf(EncodeHintType.MARGIN to 1))
+        val w = bitMatrix.width
+        val h = bitMatrix.height
+        val mods = BooleanArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                mods[y * w + x] = bitMatrix.get(x, y)
+            }
+        }
+        return LanQrMatrix(w, h, mods)
+    }
+}
+
+/**
  * Lightweight offline HMAC-SHA256 message authentication using the ephemeral room sessionToken.
  * Defends against accidental cross-room packets or trivially spoofed LAN frames.
  */

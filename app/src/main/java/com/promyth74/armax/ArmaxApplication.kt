@@ -42,7 +42,8 @@ class ArmaxApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        // level >= 10 covers legacy TRIM_MEMORY_RUNNING_LOW (10) on API 30-33 and TRIM_MEMORY_BACKGROUND (40) on API 34+
+        if (level >= 10) {
             ArmaxLogger.w("MEMORY", "System trim memory signal received (level=$level); refreshing hardware profile.")
             if (::container.isInitialized) {
                 container.hardwareMonitor.refresh()

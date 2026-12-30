@@ -2,6 +2,27 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [1.0.0] — 2026-12-30 (Prompt 15 — Final Integration & Release)
+
+### Added
+- **Local Save Backup & Restore (`ArmaxLocalDatabase.exportBackupJson` / `restoreBackupJson`):** Signed SHA-256 JSON backup/restore covering profile, XP, 3-currency wallet, pass points, login streak, survival stats, owned unlocks, claimed rewards, reward crates, and weapon mastery inside one atomic SQLite transaction. Wired in **Settings → Storage**.
+- **QR-Based Player Profile (`ProfileQrCodec`, `ProfileScreen`):** Offline ZXing QR operator card (`ARMAX-P1:callsign|level|xp|kills|wins`) with zero private credentials.
+- **Power-Saving Mode & Accessibility (`ArmaxSettings`, `SettingsScreen`):** Added `powerSavingMode` (locks quality to `LOW` 30 FPS to extend OPPO F11 battery life) and `highContrastHud` toggle in **Settings → Graphics**.
+- **Full Credits & Open-Source Attribution (`SettingsTab.ABOUT`):** Prominent `ARMAX` / `Developed by PRO.MYTH.74` / `v1.0.0 (build 15)` branding and CC0/Apache-2.0 credits.
+- **Release Packaging & ProGuard (`app/build.gradle.kts`, `app/proguard-rules.pro`):** Synced `versionCode = 15`, `versionName = "1.0.0"`, added optional env-based signing config (`ARMAX_KEYSTORE_*`), and wrote keep rules for `kotlinx.serialization`, MediaPipe JNI, ARCore, and ZXing.
+- **Release Documentation:** Added `docs/INSTALLATION_AND_BUILD_GUIDE.md` and `docs/FEATURE_COMPLETION_AND_QA_REPORT.md`.
+- **Final Release QA Tests:** Added `FinalReleaseQaTest` (`:core-common`, 3 tests).
+
+### Fixed
+- Cleared the API 34+ `TRIM_MEMORY_RUNNING_LOW` deprecation warning in `ArmaxApplication.kt` (`level >= 10` covers both API 30–33 and API 34+).
+- Fixed missing `Modifier.size` import in `SecondaryLobbyScreens.kt`.
+
+### Verified
+- All module test suites (**26 test classes, 83 tests, 0 failures, 0 errors**).
+- **Debug APK:** `ARMAX-v1.0.0-debug.apk` (`121,022,770` bytes, SHA-256 `6279bb146448cc7a94970ae83e8c8f98e8618e7b9e6bf56d2bfe747efb08e35a`).
+- **Release APK (unsigned):** `ARMAX-v1.0.0-release-unsigned.apk` (`102,928,111` bytes, SHA-256 `04aa61a6d563b0cf6d6014b67ef61c09800d0f0200872de341b77814c9811570`). Built with `--offline -x lintVitalAnalyzeRelease -x lintVitalRelease` and cached `commons-codec:1.11` due to transient Maven Central HTTP 429 on `extractReleaseAnnotations`.
+- Note: Physical OPPO F11 / iQOO Z10x hardware, multi-phone Hotspot/Wi-Fi Direct, camera/MediaPipe FPS, Bluetooth routing, and vibration checks remain `PENDING HARDWARE` (0 ADB devices in this headless VM).
+
 ## [0.14.0-economy-progression] — 2026-12-30 (Prompt 14)
 
 ### Added

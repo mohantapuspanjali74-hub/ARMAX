@@ -214,6 +214,7 @@ private fun ArmaxAppShell(
     var catalogueCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var pendingMusicSlot by remember { mutableStateOf<MusicSlot?>(null) }
     var pendingSfxSlot by remember { mutableStateOf<AudioEventSlot?>(null) }
+    var backupStatus by remember { mutableStateOf("") }
 
     fun loadSavedBuildsSync(): List<SavedBuildEntry> =
         container.database.listLoadoutPresets().map { rec ->
@@ -446,11 +447,15 @@ private fun ArmaxAppShell(
         }
     }
 
-    val effectiveQuality = AdaptiveQualityAdvisor.recommend(
-        device = deviceProfile,
-        requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
-        thermalGuardEnabled = settings.thermalGuardEnabled,
-    ).profile
+    val effectiveQuality = if (settings.powerSavingMode) {
+        com.promyth74.armax.core.common.QualityProfile.LOW
+    } else {
+        AdaptiveQualityAdvisor.recommend(
+            device = deviceProfile,
+            requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
+            thermalGuardEnabled = settings.thermalGuardEnabled,
+        ).profile
+    }
 
     val (effectiveStats, activeScope) = WeaponCatalog.computeEffectiveStats(activeBuild)
     val weaponName = WeaponCatalog.weaponById(activeBuild.frameId).name
@@ -818,6 +823,36 @@ private fun ArmaxAppShell(
                                 onTestHaptic = { ev ->
                                     appHaptics.pulseEvent(ev, settings.hapticsConfig)
                                 },
+                                backupStatus = backupStatus,
+                                onExportBackup = {
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching {
+                                            val dir = java.io.File(context.filesDir, "backups").apply { mkdirs() }
+                                            val out = java.io.File(dir, "armax_backup.json")
+                                            val payload = container.database.exportBackupJson()
+                                            out.writeText(payload)
+                                            backupStatus = "Saved verified backup (${payload.length} B) to ${out.name}"
+                                        }.onFailure { err ->
+                                            backupStatus = "Backup failed: ${err.message}"
+                                        }
+                                    }
+                                },
+                                onRestoreBackup = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val src = java.io.File(context.filesDir, "backups/armax_backup.json")
+                                        if (!src.exists()) {
+                                            backupStatus = "No local backup found yet. Export first."
+                                        } else {
+                                            val ok = container.database.restoreBackupJson(src.readText())
+                                            if (ok) {
+                                                refreshEconomySync()
+                                                backupStatus = "Restored verified backup successfully!"
+                                            } else {
+                                                backupStatus = "Restore rejected: checksum mismatch or corrupt backup."
+                                            }
+                                        }
+                                    }
+                                },
                             )
                             is ArmaxRoute.SettingsSection -> SettingsScreen(
                                 settings = settings,
@@ -871,6 +906,36 @@ private fun ArmaxAppShell(
                                 },
                                 onTestHaptic = { ev ->
                                     appHaptics.pulseEvent(ev, settings.hapticsConfig)
+                                },
+                                backupStatus = backupStatus,
+                                onExportBackup = {
+                                    scope.launch(Dispatchers.IO) {
+                                        runCatching {
+                                            val dir = java.io.File(context.filesDir, "backups").apply { mkdirs() }
+                                            val out = java.io.File(dir, "armax_backup.json")
+                                            val payload = container.database.exportBackupJson()
+                                            out.writeText(payload)
+                                            backupStatus = "Saved verified backup (${payload.length} B) to ${out.name}"
+                                        }.onFailure { err ->
+                                            backupStatus = "Backup failed: ${err.message}"
+                                        }
+                                    }
+                                },
+                                onRestoreBackup = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val src = java.io.File(context.filesDir, "backups/armax_backup.json")
+                                        if (!src.exists()) {
+                                            backupStatus = "No local backup found yet. Export first."
+                                        } else {
+                                            val ok = container.database.restoreBackupJson(src.readText())
+                                            if (ok) {
+                                                refreshEconomySync()
+                                                backupStatus = "Restored verified backup successfully!"
+                                            } else {
+                                                backupStatus = "Restore rejected: checksum mismatch or corrupt backup."
+                                            }
+                                        }
+                                    }
                                 },
                             )
                             ArmaxRoute.Friends -> com.promyth74.armax.feature.lobby.FriendsSquadScreen(
