@@ -34,14 +34,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.promyth74.armax.core.common.AdaptiveQualityAdvisor
+import com.promyth74.armax.core.common.ArmaxAccentColor
+import com.promyth74.armax.core.common.ArmaxFontPreset
 import com.promyth74.armax.core.common.ArmaxIdentity
+import com.promyth74.armax.core.common.ArmaxMenuTheme
 import com.promyth74.armax.core.common.AssetCategory
 import com.promyth74.armax.core.common.AssetSecurityValidator
+import com.promyth74.armax.core.common.CrosshairStyle
 import com.promyth74.armax.core.common.DeviceProfile
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.common.RadarRotationMode
 import com.promyth74.armax.core.data.ArmaxSettings
 import com.promyth74.armax.core.game.AdsControlMode
 import com.promyth74.armax.core.game.ReticleColorPreset
@@ -50,10 +58,13 @@ import com.promyth74.armax.core.game.ScopeCatalog
 import com.promyth74.armax.core.game.ScopeSkinTheme
 import com.promyth74.armax.core.game.ScopeTier
 import com.promyth74.armax.core.theme.ArmaxColors
+import com.promyth74.armax.core.theme.LocalArmaxUiTokens
 
-private enum class SettingsTab(val label: String) {
+enum class SettingsTab(val label: String) {
+    APPEARANCE("THEME & FONTS"),
     GRAPHICS("GRAPHICS"),
     CONTROLS("CONTROLS"),
+    GPS_RADAR("GPS & RADAR"),
     AR_TRACKING("AR & TRACKING"),
     AUDIO("AUDIO"),
     HAPTICS("HAPTICS"),
@@ -73,9 +84,18 @@ fun SettingsScreen(
     onResetDefaults: () -> Unit,
     onImportCustomAsset: () -> Unit,
     catalogueCounts: Map<String, Int> = emptyMap(),
+    initialTabName: String? = null,
+    onOpenHudEditor: () -> Unit = {},
+    onOpenScopeCustom: () -> Unit = {},
+    onImportCustomFont: () -> Unit = onImportCustomAsset,
     modifier: Modifier = Modifier,
 ) {
-    var activeTab by remember { mutableStateOf(SettingsTab.GRAPHICS) }
+    var activeTab by remember(initialTabName) {
+        mutableStateOf(
+            SettingsTab.entries.firstOrNull { it.name.equals(initialTabName, ignoreCase = true) } ?: SettingsTab.APPEARANCE,
+        )
+    }
+    val tokens = LocalArmaxUiTokens.current
     val recommendation = AdaptiveQualityAdvisor.recommend(
         device = deviceProfile,
         requestedOverride = if (settings.autoQualityEnabled) null else settings.qualityProfile,
@@ -95,14 +115,14 @@ fun SettingsScreen(
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("SETTINGS", color = ArmaxColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                 SettingsTab.entries.forEach { tab ->
                     val selected = tab == activeTab
                     Text(
                         text = tab.label,
                         color = if (selected) ArmaxColors.Amber else ArmaxColors.TextSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                         modifier = Modifier
@@ -145,6 +165,139 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (activeTab) {
+                SettingsTab.APPEARANCE -> {
+                    Text("THEME, COLOURS, FONTS & CROSSHAIR", color = tokens.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text("MENU THEME", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArmaxMenuTheme.entries.forEach { t ->
+                            val sel = settings.menuTheme == t
+                            Text(
+                                text = t.label,
+                                color = if (sel) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (sel) ArmaxColors.Amber else Color(t.elevatedHex)).border(1.dp, if (sel) ArmaxColors.Amber else Color(t.borderHex), RoundedCornerShape(4.dp)).clickable { onUpdateSettings(settings.copy(menuTheme = t)) }.padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    Text("ACCENT COLOUR", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArmaxAccentColor.entries.forEach { ac ->
+                            val sel = settings.accentColor == ac
+                            Row(
+                                modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (sel) Color(ac.hex).copy(alpha = 0.25f) else tokens.elevated).border(1.dp, if (sel) Color(ac.hex) else tokens.border, RoundedCornerShape(16.dp)).clickable { onUpdateSettings(settings.copy(accentColor = ac)) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(ac.hex)))
+                                Text(ac.label, color = ArmaxColors.TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text("TYPOGRAPHY & CUSTOM SAF FONT", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ArmaxFontPreset.entries.forEach { fp ->
+                            val sel = settings.fontPreset == fp
+                            Text(
+                                text = fp.label,
+                                color = if (sel) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (sel) tokens.secondaryAccent else tokens.elevated).clickable { onUpdateSettings(settings.copy(fontPreset = fp)) }.padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                        Text(
+                            text = "IMPORT .TTF/.OTF",
+                            color = ArmaxColors.Obsidian,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(ArmaxColors.Amber).clickable { onImportCustomFont() }.padding(horizontal = 9.dp, vertical = 5.dp),
+                        )
+                    }
+                    if (settings.customFontPath.isNotBlank()) {
+                        Text("Imported font: ${settings.customFontPath.substringAfterLast('/')}", color = Color(0xFF3DDC84), fontSize = 8.sp)
+                    }
+                    SliderRow("FONT SIZE SCALE", settings.fontScale, 0.85f..1.25f) { onUpdateSettings(settings.copy(fontScale = it)) }
+                    SliderRow("UI SCALE", settings.uiScale, 0.85f..1.15f) { onUpdateSettings(settings.copy(uiScale = it)) }
+
+                    // Live Crosshair Customizer
+                    Text("CROSSHAIR CUSTOMIZATION", color = tokens.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF0A1016)).border(1.dp, tokens.border, RoundedCornerShape(6.dp))) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val ch = settings.crosshairConfig
+                                val c = center
+                                val col = Color(ch.colorHex).copy(alpha = ch.opacity)
+                                val gap = ch.gapPx
+                                val len = 10f * ch.sizeScale
+                                when (ch.style) {
+                                    CrosshairStyle.TACTICAL_CROSS -> {
+                                        drawLine(col, Offset(c.x - gap - len, c.y), Offset(c.x - gap, c.y), ch.thicknessPx)
+                                        drawLine(col, Offset(c.x + gap, c.y), Offset(c.x + gap + len, c.y), ch.thicknessPx)
+                                        drawLine(col, Offset(c.x, c.y - gap - len), Offset(c.x, c.y - gap), ch.thicknessPx)
+                                        drawLine(col, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), ch.thicknessPx)
+                                    }
+                                    CrosshairStyle.PRECISION_DOT -> drawCircle(col, 4f * ch.sizeScale, c)
+                                    CrosshairStyle.CIRCLE_DOT -> drawCircle(col, (10f + gap * 0.4f) * ch.sizeScale, c, style = Stroke(ch.thicknessPx))
+                                    CrosshairStyle.CHEVRON -> {
+                                        drawLine(col, Offset(c.x - len, c.y + len * 0.5f), c, ch.thicknessPx)
+                                        drawLine(col, c, Offset(c.x + len, c.y + len * 0.5f), ch.thicknessPx)
+                                    }
+                                    CrosshairStyle.DYNAMIC_BRACKET -> {
+                                        drawLine(col, Offset(c.x - gap - 6f, c.y - len), Offset(c.x - gap - 6f, c.y + len), ch.thicknessPx)
+                                        drawLine(col, Offset(c.x + gap + 6f, c.y - len), Offset(c.x + gap + 6f, c.y + len), ch.thicknessPx)
+                                    }
+                                }
+                                if (ch.showCenterDot) drawCircle(tokens.accent, 2.5f, c)
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                            CrosshairStyle.entries.forEach { st ->
+                                val sel = settings.crosshairConfig.style == st
+                                Text(
+                                    text = st.label,
+                                    color = if (sel) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (sel) ArmaxColors.Amber else tokens.elevated).clickable { onUpdateSettings(settings.copy(crosshairConfig = settings.crosshairConfig.copy(style = st))) }.padding(horizontal = 7.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    SliderRow("CROSSHAIR SIZE", settings.crosshairConfig.sizeScale, 0.6f..1.8f) { onUpdateSettings(settings.copy(crosshairConfig = settings.crosshairConfig.copy(sizeScale = it))) }
+                    SliderRow("CROSSHAIR OPACITY", settings.crosshairConfig.opacity, 0.25f..1.0f) { onUpdateSettings(settings.copy(crosshairConfig = settings.crosshairConfig.copy(opacity = it))) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenHudEditor, colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = Color.White), shape = RoundedCornerShape(4.dp)) {
+                            Text("OPEN HUD EDITOR", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
+                        Button(onClick = onOpenScopeCustom, colors = ButtonDefaults.buttonColors(containerColor = tokens.elevated, contentColor = tokens.secondaryAccent), shape = RoundedCornerShape(4.dp)) {
+                            Text("SCOPE CUSTOMIZER", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+                SettingsTab.GPS_RADAR -> {
+                    val r = settings.radarSettings
+                    Text("GPS, COMPASS & TACTICAL RADAR", color = tokens.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    ToggleRow("ENABLE RADAR MINI-MAP", "Live circular radar inside combat HUD.", r.radarEnabled) { onUpdateSettings(settings.copy(radarSettings = r.copy(radarEnabled = it))) }
+                    ToggleRow("ENABLE COMPASS STRIP", "Top-center bearing compass driven by device yaw.", r.compassEnabled) { onUpdateSettings(settings.copy(radarSettings = r.copy(compassEnabled = it))) }
+                    ToggleRow("SHOW SAFE ZONE RING", "Displays Battle Royale shrinking danger ring.", r.showSafeZoneRing) { onUpdateSettings(settings.copy(radarSettings = r.copy(showSafeZoneRing = it))) }
+                    ToggleRow("SHOW ENEMY BLIPS", "Displays hostile targets inside radar range.", r.showEnemyBlips) { onUpdateSettings(settings.copy(radarSettings = r.copy(showEnemyBlips = it))) }
+                    ToggleRow("SHOW TEAMMATE PINGS", "Displays squad tactical pings on radar.", r.showTeammatePings) { onUpdateSettings(settings.copy(radarSettings = r.copy(showTeammatePings = it))) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RadarRotationMode.entries.forEach { mode ->
+                            val sel = r.rotationMode == mode
+                            Text(
+                                text = mode.label.uppercase(),
+                                color = if (sel) ArmaxColors.Obsidian else ArmaxColors.TextPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(if (sel) ArmaxColors.Amber else tokens.elevated).clickable { onUpdateSettings(settings.copy(radarSettings = r.copy(rotationMode = mode))) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    SliderRow("RADAR RANGE (${r.rangeMeters}m)", r.rangeMeters.toFloat() / 160f, 0.16f..1.0f) { onUpdateSettings(settings.copy(radarSettings = r.copy(rangeMeters = (it * 160f).toInt().coerceIn(25, 160)))) }
+                    SliderRow("RADAR OPACITY", r.opacity, 0.25f..1.0f) { onUpdateSettings(settings.copy(radarSettings = r.copy(opacity = it))) }
+                }
                 SettingsTab.GRAPHICS -> {
                     ToggleRow(
                         title = "AUTO ADAPTIVE PROFILE",

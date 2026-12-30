@@ -2,6 +2,28 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.12.0-premium-ui] — 2026-12-30 (Prompt 12)
+
+### Added
+- **UI & Customization Architecture (`docs/UI_AND_CUSTOMIZATION_SYSTEM.md`):** Documented the full 33-screen map, dynamic visual identity, safe font pipeline, and 18-control HUD editor.
+- **Dynamic Theme, Typography & UI Models (`:core-common/UiCustomizationModels.kt`, `:core-theme/ArmaxTheme.kt`):**
+  - 5 menu themes (`Obsidian Tactical`, `Neon Cyber`, `Arctic Recon`, `Desert Strike`, `Phantom Stealth`), 6 accent colours, 4 bundled fonts + **safe SAF-imported `.ttf`/`.otf` font loading** (`Typeface.createFromFile` with safe fallback), Font Size (`0.85x–1.25x`) and UI Scale (`0.85x–1.15x`) via `LocalDensity` & `LocalArmaxUiTokens`.
+  - Glassmorphic `ArmaxGlassCard` and `ArmaxSectionHeader` components; upgraded `SplashScreen` (pulsing reticle) and `LoadingScreen` (rotating radar sweep + tips).
+- **18-Control Interactive HUD Editor (`:feature-hud/HudEditorScreen.kt`):** Drag-and-drop placement, resize (`0.60x–1.60x`), transparency (`20%–100%`), X/Y fine-tune sliders, visibility toggle, **Left-Handed / Right-Handed mirror**, **4 preset layouts** (`Tactical 2-Finger`, `Claw 3-Finger`, `Pro 4-Finger`, `Left-Handed`), custom named layout save/load, and restore defaults — persisted in DataStore.
+- **All 33 Required Screens Implemented & Wired:**
+  - Social & Progression (`:feature-lobby/SocialAndProgressionScreens.kt`): `FriendsSquadScreen` (offline SQLite roster), `InventoryVaultScreen`, `CharacterCustomizationScreen`, `StoreScreen` (earn-only offline Credits/Shards), `WalletScreen` (ledger), `MissionsScreen`, `RewardsScreen`, and 20-tier `BattlePassScreen`.
+  - Armory (`:feature-blaster/ArmoryCollectionScreens.kt`): `WeaponCollectionScreen` (all 30 weapons), `WeaponInspectionScreen` (360° 3D turntable), `SkinCollectionScreen` (90 procedural shader skins, 10 themes).
+  - Match Flow & Optics (`:feature-hud/MatchFlowScreens.kt`, `ScopeCustomizationScreen.kt`): `ScopeCustomizationScreen` (live optical reticle preview), `MatchLoadingScreen`, `PreMatchWaitingScreen`, `PauseMenuOverlay` (actually freezes `modeEngine.step()`), `MatchOutcomeOverlay` (Victory vs Defeat), `MatchStatsOverlay`, `MatchResultsScreen`, `CompassStrip`, `TacticalRadarMiniMap`, and `TacticalMapOverlay`.
+  - Upgraded `LobbyScreen` (Wallet bar, Squad quick actions, 1-tap hub dock) and `SettingsScreen` (`THEME & FONTS` + `GPS & RADAR` tabs = 9 tabs total).
+- **In-Match Controls & Crosshair (`:feature-hud/UniversalArCombatScreen.kt`):** Added live 5-style custom `CrosshairConfig`, `CompassStrip`, `TacticalRadarMiniMap`, `MAP`, `PAUSE`, and real `JUMP`/`CROUCH`/`SPRINT` stance controls that dynamically alter crosshair spread.
+- **Offline Economy Persistence (`:core-data/ArmaxLocalDatabase.kt`, `EconomyModels.kt`, `ArmaxSettings.kt`):** Safe `CREATE TABLE IF NOT EXISTS` tables (`wallet_state`, `wallet_transactions`, `owned_unlocks`, `claimed_rewards`, `friends_squad`), `EconomyValidator` overdraft & safe-font guards, and full DataStore persistence for themes/fonts/crosshair/radar/HUD layouts/operator.
+- **Unit Tests:** Added `UiCustomizationAndHudTest` (`:core-common`, 3 tests) and `EconomyAndFontTest` (`:core-data`, 2 tests).
+
+### Verified
+- Added `api(project(":core-common"))` to `core-theme/build.gradle.kts` and fixed `map.environment.label` in `MatchLoadingScreen`.
+- All module test suites (**23 test classes, 67 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`120,790,664` bytes).
+- Note: Physical on-device visual/FPS/touch testing on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.11.0-inventory-survival] — 2026-12-29 (Prompt 11)
 
 ### Added

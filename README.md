@@ -150,6 +150,14 @@ ARMAX/
 
 ---
 
+## Premium UI, HUD Editor & Customization (`0.12.0-premium-ui`)
+
+- **33 Complete Screens:** Splash, animated Loading, Main Lobby (Wallet & quick-hub dock), Game Modes, Multiplayer Lobby, Friends & Squad, Profile, Inventory Vault, 30-Weapon Collection, Build Your Blaster, 3D Weapon Inspection, Scope Customization, 90-Skin Collection, Character Customization, offline Store, Currency Wallet, Missions, Rewards, 20-Tier Battle Pass, 9-Tab Settings (Audio, Graphics, Controls, Theme & Fonts, GPS & Radar, AR, Haptics, Storage, About), HUD Editor, Match Loading, Pre-Match Waiting, In-Match HUD, Pause Menu, Victory, Defeat, Match Stats, and Results & Rewards.
+- **Themes, Fonts & Scaling:** 5 menu themes, 6 accent colours, 4 bundled font presets + safe SAF `.ttf`/`.otf` custom font import, Font Size (`0.85x–1.25x`), UI Scale (`0.85x–1.15x`), and 5-style custom crosshairs.
+- **Drag-and-Drop HUD Editor:** Configure all **18 live controls** (`FIRE`, `ADS`, `RELOAD`, `SWAP`, `JUMP`, `CROUCH`, `SPRINT`, `HEAL`, `BAG`, `MAP`, `RADAR`, `HP`, `SHD`, `AMMO`, `FEED`, `SCORE`, `TIMER`, `COMPASS`) with drag/drop, resize, transparency, Left/Right-Handed mirror, 4 presets, custom named layout saves, and restore defaults.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

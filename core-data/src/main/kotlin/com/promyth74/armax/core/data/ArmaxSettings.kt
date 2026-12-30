@@ -7,8 +7,15 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.promyth74.armax.core.common.ArMode
+import com.promyth74.armax.core.common.ArmaxAccentColor
+import com.promyth74.armax.core.common.ArmaxFontPreset
 import com.promyth74.armax.core.common.ArmaxLogger
+import com.promyth74.armax.core.common.ArmaxMenuTheme
+import com.promyth74.armax.core.common.CrosshairConfig
+import com.promyth74.armax.core.common.HudLayoutConfig
+import com.promyth74.armax.core.common.HudLayoutPreset
 import com.promyth74.armax.core.common.QualityProfile
+import com.promyth74.armax.core.common.RadarSettings
 import com.promyth74.armax.core.game.AdsControlMode
 import com.promyth74.armax.core.game.BlasterBuild
 import com.promyth74.armax.core.game.ReticleColorPreset
@@ -63,6 +70,19 @@ data class ArmaxSettings(
     val hudPreset: HudPreset = HudPreset.TWO_FINGER,
     val callsign: String = "MYTH_OP",
     val safetyAccepted: Boolean = false,
+    // Prompt 12 UI & HUD Customization
+    val menuTheme: ArmaxMenuTheme = ArmaxMenuTheme.OBSIDIAN_TACTICAL,
+    val accentColor: ArmaxAccentColor = ArmaxAccentColor.CRIMSON,
+    val fontPreset: ArmaxFontPreset = ArmaxFontPreset.TACTICAL_SANS,
+    val customFontPath: String = "",
+    val fontScale: Float = 1.0f,
+    val uiScale: Float = 1.0f,
+    val crosshairConfig: CrosshairConfig = CrosshairConfig(),
+    val radarSettings: RadarSettings = RadarSettings(),
+    val hudLayoutConfig: HudLayoutConfig = HudLayoutConfig.forPreset(HudLayoutPreset.TACTICAL_2_FINGER),
+    val savedHudLayouts: List<HudLayoutConfig> = emptyList(),
+    val operatorSuitId: String = "op_vanguard",
+    val operatorBadge: String = "MYTH",
 ) {
     fun toScopeCustomization(): ScopeCustomization = ScopeCustomization(
         reticleStyle = reticleStyle,
@@ -124,6 +144,18 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
         val CALLSIGN = stringPreferencesKey("callsign")
         val SAFETY_ACCEPTED = booleanPreferencesKey("safety_accepted")
         val ACTIVE_BUILD_JSON = stringPreferencesKey("active_build_json")
+        val MENU_THEME = stringPreferencesKey("menu_theme")
+        val ACCENT_COLOR = stringPreferencesKey("accent_color")
+        val FONT_PRESET = stringPreferencesKey("font_preset")
+        val CUSTOM_FONT_PATH = stringPreferencesKey("custom_font_path")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val UI_SCALE = floatPreferencesKey("ui_scale")
+        val CROSSHAIR_JSON = stringPreferencesKey("crosshair_json")
+        val RADAR_JSON = stringPreferencesKey("radar_json")
+        val HUD_LAYOUT_JSON = stringPreferencesKey("hud_layout_json")
+        val SAVED_HUD_LAYOUTS_JSON = stringPreferencesKey("saved_hud_layouts_json")
+        val OPERATOR_SUIT = stringPreferencesKey("operator_suit_id")
+        val OPERATOR_BADGE = stringPreferencesKey("operator_badge")
     }
 
     override suspend fun readSettings(): ArmaxSettings = runCatching {
@@ -141,6 +173,19 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
             }?.let { saved ->
                 ScopeCatalog.defaultSensitivities() + saved
             } ?: ScopeCatalog.defaultSensitivities()
+
+            val crosshair = prefs[Keys.CROSSHAIR_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<CrosshairConfig>(raw).clamped() }.getOrNull()
+            } ?: CrosshairConfig()
+            val radar = prefs[Keys.RADAR_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<RadarSettings>(raw).clamped() }.getOrNull()
+            } ?: RadarSettings()
+            val hudLayout = prefs[Keys.HUD_LAYOUT_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<HudLayoutConfig>(raw) }.getOrNull()
+            } ?: HudLayoutConfig.forPreset(HudLayoutPreset.TACTICAL_2_FINGER)
+            val savedLayouts = prefs[Keys.SAVED_HUD_LAYOUTS_JSON]?.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { json.decodeFromString<List<HudLayoutConfig>>(raw) }.getOrNull()
+            } ?: emptyList()
 
             ArmaxSettings(
                 autoQualityEnabled = prefs[Keys.AUTO_QUALITY] ?: true,
@@ -173,6 +218,18 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 hudPreset = HudPreset.entries.firstOrNull { it.name == presetName } ?: HudPreset.TWO_FINGER,
                 callsign = prefs[Keys.CALLSIGN]?.take(16)?.ifBlank { "MYTH_OP" } ?: "MYTH_OP",
                 safetyAccepted = prefs[Keys.SAFETY_ACCEPTED] ?: false,
+                menuTheme = ArmaxMenuTheme.entries.firstOrNull { it.name == prefs[Keys.MENU_THEME] } ?: ArmaxMenuTheme.OBSIDIAN_TACTICAL,
+                accentColor = ArmaxAccentColor.entries.firstOrNull { it.name == prefs[Keys.ACCENT_COLOR] } ?: ArmaxAccentColor.CRIMSON,
+                fontPreset = ArmaxFontPreset.entries.firstOrNull { it.name == prefs[Keys.FONT_PRESET] } ?: ArmaxFontPreset.TACTICAL_SANS,
+                customFontPath = prefs[Keys.CUSTOM_FONT_PATH] ?: "",
+                fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.25f),
+                uiScale = (prefs[Keys.UI_SCALE] ?: 1.0f).coerceIn(0.85f, 1.15f),
+                crosshairConfig = crosshair,
+                radarSettings = radar,
+                hudLayoutConfig = hudLayout,
+                savedHudLayouts = savedLayouts,
+                operatorSuitId = prefs[Keys.OPERATOR_SUIT] ?: "op_vanguard",
+                operatorBadge = prefs[Keys.OPERATOR_BADGE] ?: "MYTH",
             )
         }.first()
     }.onFailure { err ->
@@ -182,6 +239,10 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
     override suspend fun writeSettings(settings: ArmaxSettings) {
         runCatching {
             val encodedSens = json.encodeToString(settings.scopeSensitivities)
+            val encodedCrosshair = json.encodeToString(settings.crosshairConfig.clamped())
+            val encodedRadar = json.encodeToString(settings.radarSettings.clamped())
+            val encodedHud = json.encodeToString(settings.hudLayoutConfig)
+            val encodedSavedHuds = json.encodeToString(settings.savedHudLayouts.take(6))
             context.armaxDataStore.edit { prefs ->
                 prefs[Keys.AUTO_QUALITY] = settings.autoQualityEnabled
                 prefs[Keys.QUALITY_PROFILE] = settings.qualityProfile.name
@@ -213,6 +274,18 @@ class DataStoreArmaxSettingsStore(private val context: Context) : ArmaxSettingsS
                 prefs[Keys.HUD_PRESET] = settings.hudPreset.name
                 prefs[Keys.CALLSIGN] = settings.callsign.trim().take(16).ifBlank { "MYTH_OP" }
                 prefs[Keys.SAFETY_ACCEPTED] = settings.safetyAccepted
+                prefs[Keys.MENU_THEME] = settings.menuTheme.name
+                prefs[Keys.ACCENT_COLOR] = settings.accentColor.name
+                prefs[Keys.FONT_PRESET] = settings.fontPreset.name
+                prefs[Keys.CUSTOM_FONT_PATH] = settings.customFontPath
+                prefs[Keys.FONT_SCALE] = settings.fontScale.coerceIn(0.85f, 1.25f)
+                prefs[Keys.UI_SCALE] = settings.uiScale.coerceIn(0.85f, 1.15f)
+                prefs[Keys.CROSSHAIR_JSON] = encodedCrosshair
+                prefs[Keys.RADAR_JSON] = encodedRadar
+                prefs[Keys.HUD_LAYOUT_JSON] = encodedHud
+                prefs[Keys.SAVED_HUD_LAYOUTS_JSON] = encodedSavedHuds
+                prefs[Keys.OPERATOR_SUIT] = settings.operatorSuitId
+                prefs[Keys.OPERATOR_BADGE] = settings.operatorBadge
             }
         }.onFailure { err ->
             ArmaxLogger.e("DATASTORE", "Failed to persist settings", err)

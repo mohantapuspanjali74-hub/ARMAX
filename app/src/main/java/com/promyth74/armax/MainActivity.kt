@@ -90,28 +90,26 @@ class MainActivity : ComponentActivity() {
         ArmaxLogger.i("LIFECYCLE", "MainActivity onCreate")
 
         setContent {
-            ArmaxTheme {
-                ArmaxAppShell(
-                    container = container,
-                    onExitApp = { finishAffinity() },
-                    onOpenAppSettings = {
-                        runCatching {
-                            startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", packageName, null)
-                                },
-                            )
+            ArmaxAppShell(
+                container = container,
+                onExitApp = { finishAffinity() },
+                onOpenAppSettings = {
+                    runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", packageName, null)
+                            },
+                        )
+                    }
+                },
+                registerBackHandler = { handler ->
+                    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() {
+                            handler()
                         }
-                    },
-                    registerBackHandler = { handler ->
-                        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-                            override fun handleOnBackPressed() {
-                                handler()
-                            }
-                        })
-                    },
-                )
-            }
+                    })
+                },
+            )
         }
     }
 
@@ -158,6 +156,12 @@ private fun ArmaxAppShell(
     var savedLoadouts by remember { mutableStateOf<List<SavedBuildEntry>>(emptyList()) }
     var playerProfile by remember { mutableStateOf(PlayerProfileRecord()) }
     var recentMatches by remember { mutableStateOf<List<MatchHistoryRecord>>(emptyList()) }
+    var survivalStats by remember { mutableStateOf(com.promyth74.armax.core.data.SurvivalStatsRecord()) }
+    var wallet by remember { mutableStateOf(com.promyth74.armax.core.data.WalletBalanceRecord()) }
+    var transactions by remember { mutableStateOf<List<com.promyth74.armax.core.data.WalletTransactionRecord>>(emptyList()) }
+    var ownedUnlocks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var claimedRewards by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var friends by remember { mutableStateOf<List<com.promyth74.armax.core.data.FriendRecord>>(emptyList()) }
     var bundledAssetCount by remember { mutableIntStateOf(0) }
     var customAssetCount by remember { mutableIntStateOf(0) }
     var customAssetsKb by remember { mutableLongStateOf(0L) }
@@ -167,6 +171,16 @@ private fun ArmaxAppShell(
         container.database.listLoadoutPresets().map { rec ->
             SavedBuildEntry(rec.id, rec.name, rec.frameId, rec.build, rec.isActive)
         }
+
+    fun refreshEconomySync() {
+        playerProfile = container.database.getOrCreateProfile()
+        survivalStats = container.database.getSurvivalStats()
+        wallet = container.database.getWalletBalance()
+        transactions = container.database.recentTransactions(20)
+        ownedUnlocks = container.database.listOwnedUnlocks()
+        claimedRewards = container.database.listClaimedRewards()
+        friends = container.database.listFriends()
+    }
 
     var loadingProgress by remember { mutableFloatStateOf(0f) }
     var loadingStatus by remember { mutableStateOf("Starting...") }
@@ -231,6 +245,16 @@ private fun ArmaxAppShell(
                         customAssetCount = container.database.customAssetCount()
                         customAssetsKb = container.assetManager.customAssetsBytes() / 1024L
                         catalogueCounts = container.assetManager.buildCatalogue().countsByCategory
+                        if (res.category == com.promyth74.armax.core.common.AssetCategory.FONT &&
+                            com.promyth74.armax.core.data.EconomyValidator.isSafeFontPath(res.localFile.absolutePath)
+                        ) {
+                            val updated = settings.copy(
+                                fontPreset = com.promyth74.armax.core.common.ArmaxFontPreset.CUSTOM_IMPORTED,
+                                customFontPath = res.localFile.absolutePath,
+                            )
+                            settings = updated
+                            container.settingsStore.writeSettings(updated)
+                        }
                     }
                 }
                 is AssetImportResult.Failure -> activeError = res.error
@@ -240,7 +264,7 @@ private fun ArmaxAppShell(
 
     fun openHudWithOptionalCamera() {
         if (ArmaxPermissionHelper.hasCameraPermission(context)) {
-            navigate(ArmaxRoute.HudPreview)
+            navigate(ArmaxRoute.MatchLoading)
         } else {
             cameraPermissionLauncher.launch(ArmaxPermissionHelper.cameraPermissions())
         }
@@ -258,7 +282,7 @@ private fun ArmaxAppShell(
             loadingStatus = "Opening local SQLite database..."
             loadingProgress = 0.45f
             withContext(Dispatchers.IO) {
-                playerProfile = container.database.getOrCreateProfile()
+                refreshEconomySync()
                 recentMatches = container.database.recentMatches(8)
                 customAssetCount = container.database.customAssetCount()
                 savedLoadouts = loadSavedBuildsSync()
@@ -301,12 +325,52 @@ private fun ArmaxAppShell(
     val (effectiveStats, activeScope) = WeaponCatalog.computeEffectiveStats(activeBuild)
     val weaponName = WeaponCatalog.weaponById(activeBuild.frameId).name
 
+    ArmaxTheme(
+        menuTheme = settings.menuTheme,
+        accentColor = settings.accentColor,
+        fontPreset = settings.fontPreset,
+        customFontPath = settings.customFontPath,
+        fontScale = settings.fontScale,
+        uiScale = settings.uiScale,
+    ) {
+
     when (currentRoute) {
         ArmaxRoute.Splash -> SplashScreen(onFinished = { navigate(ArmaxRoute.Loading, replaceTop = true) })
         ArmaxRoute.Loading -> LoadingScreen(
             progress = loadingProgress,
             statusMessage = loadingStatus,
             warnings = deviceProfile.capabilityWarnings(),
+        )
+        ArmaxRoute.MatchLoading -> com.promyth74.armax.feature.hud.MatchLoadingScreen(
+            mode = selectedMode,
+            rules = selectedMatchRules,
+            weaponName = weaponName,
+            onLoaded = { navigate(ArmaxRoute.PreMatchWaiting, replaceTop = true) },
+        )
+        ArmaxRoute.PreMatchWaiting -> com.promyth74.armax.feature.hud.PreMatchWaitingScreen(
+            mode = selectedMode,
+            rules = selectedMatchRules,
+            callsign = playerProfile.callsign,
+            weaponName = weaponName,
+            onDeployNow = { navigate(ArmaxRoute.HudPreview, replaceTop = true) },
+            onEditHud = { navigate(ArmaxRoute.HudEditor) },
+            onCancel = { navigateBack() },
+        )
+        ArmaxRoute.HudEditor -> com.promyth74.armax.feature.hud.HudEditorScreen(
+            initialLayout = settings.hudLayoutConfig,
+            savedLayouts = settings.savedHudLayouts,
+            onApplyLayout = { nextLayout ->
+                val updated = settings.copy(hudLayoutConfig = nextLayout)
+                settings = updated
+                scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(updated) }
+            },
+            onSaveNamedLayout = { named ->
+                val updatedList = (listOf(named) + settings.savedHudLayouts.filterNot { it.name.equals(named.name, ignoreCase = true) }).take(6)
+                val updated = settings.copy(hudLayoutConfig = named, savedHudLayouts = updatedList)
+                settings = updated
+                scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(updated) }
+            },
+            onBack = { navigateBack() },
         )
         ArmaxRoute.HudPreview -> com.promyth74.armax.feature.hud.UniversalArCombatScreen(
             weaponName = weaponName,
@@ -335,6 +399,11 @@ private fun ArmaxAppShell(
             gameMode = selectedMode,
             matchRules = selectedMatchRules,
             playerCallsign = playerProfile.callsign,
+            crosshairConfig = settings.crosshairConfig,
+            radarSettings = settings.radarSettings,
+            hudLayout = settings.hudLayoutConfig,
+            onOpenHudEditor = { navigate(ArmaxRoute.HudEditor) },
+            onOpenSettings = { navigate(ArmaxRoute.Settings) },
             onMatchCompleted = { outcome, scoreVal, killsVal, deathsVal, durationSec, xp ->
                 scope.launch(Dispatchers.IO) {
                     container.database.recordMatch(
@@ -348,7 +417,10 @@ private fun ArmaxAppShell(
                         ),
                         xpEarned = xp.toLong(),
                     )
-                    playerProfile = container.database.getOrCreateProfile()
+                    val crEarned = (scoreVal / 4 + 25).coerceAtLeast(15)
+                    val shEarned = (xp / 10).coerceAtLeast(5)
+                    container.database.applyWalletDelta("Match: ${selectedMode.title}", crEarned, shEarned)
+                    refreshEconomySync()
                     recentMatches = container.database.recentMatches(8)
                 }
             },
@@ -360,6 +432,7 @@ private fun ArmaxAppShell(
                         recallsDelta = recalls,
                         cratesLootedDelta = cratesLooted,
                     )
+                    survivalStats = container.database.getSurvivalStats()
                 }
             },
         )
@@ -444,6 +517,19 @@ private fun ArmaxAppShell(
                                 onOpenProfile = { navigate(ArmaxRoute.Profile) },
                                 onDeployPreview = { openHudWithOptionalCamera() },
                                 onRequestExit = { showExitDialog = true },
+                                wallet = wallet,
+                                onOpenFriends = { navigate(ArmaxRoute.Friends) },
+                                onOpenInventory = { navigate(ArmaxRoute.InventoryVault) },
+                                onOpenWeaponCollection = { navigate(ArmaxRoute.WeaponCollection) },
+                                onOpenSkins = { navigate(ArmaxRoute.SkinCollection) },
+                                onOpenScopes = { navigate(ArmaxRoute.ScopeCustom) },
+                                onOpenOperator = { navigate(ArmaxRoute.CharacterCustom) },
+                                onOpenStore = { navigate(ArmaxRoute.Store) },
+                                onOpenWallet = { navigate(ArmaxRoute.Wallet) },
+                                onOpenMissions = { navigate(ArmaxRoute.Missions) },
+                                onOpenRewards = { navigate(ArmaxRoute.Rewards) },
+                                onOpenBattlePass = { navigate(ArmaxRoute.BattlePass) },
+                                onOpenHudEditor = { navigate(ArmaxRoute.HudEditor) },
                             )
                             ArmaxRoute.GameModes -> GameModesScreen(
                                 selectedMode = selectedMode,
@@ -560,6 +646,187 @@ private fun ArmaxAppShell(
                                         .onFailure { activeError = ArmaxError.StorageAccessDenied }
                                 },
                                 catalogueCounts = catalogueCounts,
+                                onOpenHudEditor = { navigate(ArmaxRoute.HudEditor) },
+                                onOpenScopeCustom = { navigate(ArmaxRoute.ScopeCustom) },
+                                onImportCustomFont = {
+                                    runCatching { safPicker.launch(arrayOf("*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                            )
+                            is ArmaxRoute.SettingsSection -> SettingsScreen(
+                                settings = settings,
+                                deviceProfile = deviceProfile,
+                                bundledAssetCount = bundledAssetCount,
+                                customAssetCount = customAssetCount,
+                                customAssetsKb = customAssetsKb,
+                                onUpdateSettings = { next ->
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onResetDefaults = {
+                                    val fresh = ArmaxSettings(callsign = playerProfile.callsign)
+                                    settings = fresh
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(fresh) }
+                                },
+                                onImportCustomAsset = {
+                                    runCatching { safPicker.launch(arrayOf("*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                                catalogueCounts = catalogueCounts,
+                                initialTabName = route.sectionName,
+                                onOpenHudEditor = { navigate(ArmaxRoute.HudEditor) },
+                                onOpenScopeCustom = { navigate(ArmaxRoute.ScopeCustom) },
+                                onImportCustomFont = {
+                                    runCatching { safPicker.launch(arrayOf("*/*")) }
+                                        .onFailure { activeError = ArmaxError.StorageAccessDenied }
+                                },
+                            )
+                            ArmaxRoute.Friends -> com.promyth74.armax.feature.lobby.FriendsSquadScreen(
+                                playerCallsign = playerProfile.callsign,
+                                friends = friends,
+                                onAddFriend = { cs, role ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.addFriend(cs, role)
+                                        friends = container.database.listFriends()
+                                    }
+                                },
+                                onToggleSquad = { id, inSquad ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.toggleSquadMember(id, inSquad)
+                                        friends = container.database.listFriends()
+                                    }
+                                },
+                                onRemoveFriend = { id ->
+                                    scope.launch(Dispatchers.IO) {
+                                        container.database.removeFriend(id)
+                                        friends = container.database.listFriends()
+                                    }
+                                },
+                                onOpenLanLobby = { navigate(ArmaxRoute.LanLobby(selectedMode)) },
+                            )
+                            ArmaxRoute.InventoryVault -> com.promyth74.armax.feature.lobby.InventoryVaultScreen(
+                                survivalStats = survivalStats,
+                                ownedUnlocksCount = ownedUnlocks.size,
+                                onOpenBlaster = { navigate(ArmaxRoute.Blaster) },
+                                onOpenSkins = { navigate(ArmaxRoute.SkinCollection) },
+                            )
+                            ArmaxRoute.WeaponCollection -> com.promyth74.armax.feature.blaster.WeaponCollectionScreen(
+                                activeWeaponId = activeBuild.frameId,
+                                onEquipWeapon = { wid ->
+                                    val next = BlasterBuild(wid)
+                                    activeBuild = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
+                                },
+                                onInspectWeapon = { wid -> navigate(ArmaxRoute.WeaponInspect(wid)) },
+                                onOpenWorkbench = { navigate(ArmaxRoute.Blaster) },
+                            )
+                            is ArmaxRoute.WeaponInspect -> com.promyth74.armax.feature.blaster.WeaponInspectionScreen(
+                                weaponId = route.weaponId,
+                                activeBuild = activeBuild,
+                                qualityProfile = effectiveQuality,
+                                onEquipBuild = { next ->
+                                    activeBuild = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
+                                },
+                                onOpenWorkbench = { navigate(ArmaxRoute.Blaster) },
+                                onBack = { navigateBack() },
+                            )
+                            ArmaxRoute.ScopeCustom -> com.promyth74.armax.feature.hud.ScopeCustomizationScreen(
+                                customization = settings.toScopeCustomization(),
+                                scopeSensitivities = settings.scopeSensitivities,
+                                qualityProfile = effectiveQuality,
+                                onUpdateCustomization = { cust ->
+                                    val next = settings.copy(
+                                        reticleStyle = cust.reticleStyle,
+                                        reticleColor = cust.reticleColor,
+                                        reticleSize = cust.reticleSize,
+                                        scopeSkin = cust.scopeSkin,
+                                        scopeBrightness = cust.brightness,
+                                        scopeBlurEnabled = cust.blurEnabled,
+                                    )
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onUpdateScopeSensitivities = { sens ->
+                                    val next = settings.copy(scopeSensitivities = sens)
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onBack = { navigateBack() },
+                            )
+                            ArmaxRoute.SkinCollection -> com.promyth74.armax.feature.blaster.SkinCollectionScreen(
+                                activeBuild = activeBuild,
+                                onEquipSkin = { wid, sid ->
+                                    val next = BlasterBuild(wid, skinId = sid)
+                                    activeBuild = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeActiveBuild(next) }
+                                },
+                            )
+                            ArmaxRoute.CharacterCustom -> com.promyth74.armax.feature.lobby.CharacterCustomizationScreen(
+                                equippedSuitId = settings.operatorSuitId,
+                                equippedBadge = settings.operatorBadge,
+                                ownedUnlocks = ownedUnlocks,
+                                onEquipSuit = { sid ->
+                                    val next = settings.copy(operatorSuitId = sid)
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onEquipBadge = { b ->
+                                    val next = settings.copy(operatorBadge = b)
+                                    settings = next
+                                    scope.launch(Dispatchers.IO) { container.settingsStore.writeSettings(next) }
+                                },
+                                onOpenStore = { navigate(ArmaxRoute.Store) },
+                            )
+                            ArmaxRoute.Store -> com.promyth74.armax.feature.lobby.StoreScreen(
+                                wallet = wallet,
+                                ownedUnlocks = ownedUnlocks,
+                                onPurchase = { itemId, category, label, creditsCost, shardsCost ->
+                                    val ok = container.database.purchaseUnlock(itemId, category, label, creditsCost, shardsCost)
+                                    if (ok) refreshEconomySync()
+                                    ok
+                                },
+                                onOpenWallet = { navigate(ArmaxRoute.Wallet) },
+                            )
+                            ArmaxRoute.Wallet -> com.promyth74.armax.feature.lobby.WalletScreen(
+                                wallet = wallet,
+                                transactions = transactions,
+                                onOpenStore = { navigate(ArmaxRoute.Store) },
+                                onOpenMissions = { navigate(ArmaxRoute.Missions) },
+                            )
+                            ArmaxRoute.Missions -> com.promyth74.armax.feature.lobby.MissionsScreen(
+                                profile = playerProfile,
+                                survivalStats = survivalStats,
+                                claimedKeys = claimedRewards,
+                                onClaimMission = { key, title, cr, sh, xp ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardOnce(key, title, cr, sh, xp)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
+                            )
+                            ArmaxRoute.Rewards -> com.promyth74.armax.feature.lobby.RewardsScreen(
+                                profile = playerProfile,
+                                claimedKeys = claimedRewards,
+                                onClaimReward = { key, title, cr, sh, xp ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardOnce(key, title, cr, sh, xp)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
+                            )
+                            ArmaxRoute.BattlePass -> com.promyth74.armax.feature.lobby.BattlePassScreen(
+                                profile = playerProfile,
+                                claimedKeys = claimedRewards,
+                                onClaimTier = { key, title, cr, sh ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardOnce(key, title, cr, sh)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
                             )
                             is ArmaxRoute.LanLobby -> com.promyth74.armax.feature.lobby.LanLobbyScreen(
                                 initialMode = route.mode,
@@ -627,4 +894,5 @@ private fun ArmaxAppShell(
             },
         )
     }
+    } // end ArmaxTheme
 }

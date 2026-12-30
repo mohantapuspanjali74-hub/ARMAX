@@ -101,6 +101,62 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    private fun ensurePrompt12Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_state (
+                id INTEGER PRIMARY KEY,
+                credits INTEGER NOT NULL DEFAULT 1200,
+                shards INTEGER NOT NULL DEFAULT 250,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO wallet_state (id, credits, shards, updated_at_ms) VALUES (1, 1200, 250, ?)",
+            arrayOf(System.currentTimeMillis()),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reason TEXT NOT NULL,
+                credits_delta INTEGER NOT NULL DEFAULT 0,
+                shards_delta INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS owned_unlocks (
+                item_id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                unlocked_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS claimed_rewards (
+                reward_key TEXT PRIMARY KEY,
+                claimed_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS friends_squad (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                callsign TEXT NOT NULL,
+                role_tag TEXT NOT NULL DEFAULT 'ASSAULT',
+                status TEXT NOT NULL DEFAULT 'OFFLINE',
+                in_squad INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -155,6 +211,7 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
             """.trimIndent(),
         )
         ensureSurvivalStatsTable(db)
+        ensurePrompt12Tables(db)
 
         val now = System.currentTimeMillis()
         val seed = ContentValues().apply {
@@ -175,12 +232,14 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         super.onOpen(db)
         if (!db.isReadOnly) {
             ensureSurvivalStatsTable(db)
+            ensurePrompt12Tables(db)
         }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         ArmaxLogger.w("DB", "Database schema upgrade requested ($oldVersion -> $newVersion)")
         ensureSurvivalStatsTable(db)
+        ensurePrompt12Tables(db)
     }
 
     fun getOrCreateProfile(): PlayerProfileRecord = runCatching {
@@ -432,6 +491,149 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
             ArmaxLogger.e("DB", "Failed recording survival_stats", err)
         }
         return next
+    }
+
+    fun getWalletBalance(): WalletBalanceRecord = runCatching {
+        readableDatabase.rawQuery("SELECT credits, shards, updated_at_ms FROM wallet_state WHERE id = 1", null).use { c ->
+            if (c.moveToFirst()) WalletBalanceRecord(c.getInt(0), c.getInt(1), c.getLong(2))
+            else WalletBalanceRecord()
+        }
+    }.getOrDefault(WalletBalanceRecord())
+
+    fun applyWalletDelta(reason: String, creditsDelta: Int, shardsDelta: Int): Boolean {
+        val current = getWalletBalance()
+        val next = EconomyValidator.applyDelta(current.credits, current.shards, creditsDelta, shardsDelta) ?: return false
+        val now = System.currentTimeMillis()
+        runCatching {
+            val db = writableDatabase
+            val cv = ContentValues().apply {
+                put("id", 1)
+                put("credits", next.first)
+                put("shards", next.second)
+                put("updated_at_ms", now)
+            }
+            db.insertWithOnConflict("wallet_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            val tx = ContentValues().apply {
+                put("reason", reason.take(64))
+                put("credits_delta", creditsDelta)
+                put("shards_delta", shardsDelta)
+                put("created_at_ms", now)
+            }
+            db.insert("wallet_transactions", null, tx)
+        }.onFailure { err ->
+            ArmaxLogger.e("DB", "Failed updating wallet", err)
+            return false
+        }
+        return true
+    }
+
+    fun recentTransactions(limit: Int = 20): List<WalletTransactionRecord> = runCatching {
+        val list = mutableListOf<WalletTransactionRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, reason, credits_delta, shards_delta, created_at_ms FROM wallet_transactions ORDER BY created_at_ms DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += WalletTransactionRecord(c.getLong(0), c.getString(1), c.getInt(2), c.getInt(3), c.getLong(4))
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    fun listOwnedUnlocks(): Set<String> = runCatching {
+        val set = mutableSetOf<String>()
+        readableDatabase.rawQuery("SELECT item_id FROM owned_unlocks", null).use { c ->
+            while (c.moveToNext()) set += c.getString(0)
+        }
+        set
+    }.getOrDefault(emptySet())
+
+    fun purchaseUnlock(itemId: String, category: String, label: String, creditsCost: Int, shardsCost: Int = 0): Boolean {
+        if (itemId in listOwnedUnlocks()) return false
+        if (!applyWalletDelta("Store: $label", -creditsCost, -shardsCost)) return false
+        runCatching {
+            val cv = ContentValues().apply {
+                put("item_id", itemId)
+                put("category", category)
+                put("unlocked_at_ms", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict("owned_unlocks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        return true
+    }
+
+    fun listClaimedRewards(): Set<String> = runCatching {
+        val set = mutableSetOf<String>()
+        readableDatabase.rawQuery("SELECT reward_key FROM claimed_rewards", null).use { c ->
+            while (c.moveToNext()) set += c.getString(0)
+        }
+        set
+    }.getOrDefault(emptySet())
+
+    fun claimRewardOnce(rewardKey: String, reason: String, credits: Int, shards: Int, xpBonus: Long = 0L): Boolean {
+        if (rewardKey in listClaimedRewards()) return false
+        val now = System.currentTimeMillis()
+        runCatching {
+            val cv = ContentValues().apply {
+                put("reward_key", rewardKey)
+                put("claimed_at_ms", now)
+            }
+            val row = writableDatabase.insertWithOnConflict("claimed_rewards", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            if (row <= 0L) return false
+            applyWalletDelta(reason, credits, shards)
+            if (xpBonus > 0L) {
+                val p = getOrCreateProfile()
+                writableDatabase.update(
+                    "player_profile",
+                    ContentValues().apply {
+                        put("total_xp", p.totalXp + xpBonus)
+                        put("updated_at_ms", now)
+                    },
+                    "id = ?",
+                    arrayOf("1"),
+                )
+            }
+        }.onFailure {
+            return false
+        }
+        return true
+    }
+
+    fun listFriends(): List<FriendRecord> = runCatching {
+        val list = mutableListOf<FriendRecord>()
+        readableDatabase.rawQuery("SELECT id, callsign, role_tag, status, in_squad FROM friends_squad ORDER BY in_squad DESC, id DESC", null).use { c ->
+            while (c.moveToNext()) {
+                list += FriendRecord(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4) != 0)
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    fun addFriend(callsign: String, roleTag: String = "ASSAULT"): FriendRecord? {
+        val clean = callsign.trim().uppercase().take(16).ifBlank { return null }
+        val cv = ContentValues().apply {
+            put("callsign", clean)
+            put("role_tag", roleTag)
+            put("status", "LAN READY")
+            put("in_squad", 0)
+        }
+        val id = runCatching { writableDatabase.insert("friends_squad", null, cv) }.getOrDefault(-1L)
+        return if (id > 0L) FriendRecord(id, clean, roleTag, "LAN READY", false) else null
+    }
+
+    fun toggleSquadMember(id: Long, inSquad: Boolean) {
+        runCatching {
+            writableDatabase.update(
+                "friends_squad",
+                ContentValues().apply { put("in_squad", if (inSquad) 1 else 0) },
+                "id = ?",
+                arrayOf(id.toString()),
+            )
+        }
+    }
+
+    fun removeFriend(id: Long) {
+        runCatching { writableDatabase.delete("friends_squad", "id = ?", arrayOf(id.toString())) }
     }
 
     companion object {

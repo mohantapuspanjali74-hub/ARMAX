@@ -39,6 +39,54 @@ sealed interface ArmaxRoute {
     data class LanLobby(val mode: GameMode) : ArmaxRoute { override val label = "LAN LOBBY" }
 
     @Serializable
+    data object Friends : ArmaxRoute { override val label = "SQUAD" }
+
+    @Serializable
+    data object InventoryVault : ArmaxRoute { override val label = "INVENTORY" }
+
+    @Serializable
+    data object WeaponCollection : ArmaxRoute { override val label = "ARMORY" }
+
+    @Serializable
+    data class WeaponInspect(val weaponId: String) : ArmaxRoute { override val label = "INSPECT" }
+
+    @Serializable
+    data object ScopeCustom : ArmaxRoute { override val label = "SCOPES" }
+
+    @Serializable
+    data object SkinCollection : ArmaxRoute { override val label = "SKINS" }
+
+    @Serializable
+    data object CharacterCustom : ArmaxRoute { override val label = "OPERATOR" }
+
+    @Serializable
+    data object Store : ArmaxRoute { override val label = "STORE" }
+
+    @Serializable
+    data object Wallet : ArmaxRoute { override val label = "WALLET" }
+
+    @Serializable
+    data object Missions : ArmaxRoute { override val label = "MISSIONS" }
+
+    @Serializable
+    data object Rewards : ArmaxRoute { override val label = "REWARDS" }
+
+    @Serializable
+    data object BattlePass : ArmaxRoute { override val label = "PASS" }
+
+    @Serializable
+    data object HudEditor : ArmaxRoute { override val label = "HUD EDITOR" }
+
+    @Serializable
+    data object MatchLoading : ArmaxRoute { override val label = "DEPLOYING" }
+
+    @Serializable
+    data object PreMatchWaiting : ArmaxRoute { override val label = "STAGING" }
+
+    @Serializable
+    data class SettingsSection(val sectionName: String) : ArmaxRoute { override val label = "SETTINGS" }
+
+    @Serializable
     data class MatchResults(val mode: GameMode, val score: Int = 0) : ArmaxRoute { override val label = "RESULTS" }
 }
 

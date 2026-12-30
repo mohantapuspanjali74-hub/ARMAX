@@ -137,6 +137,11 @@ fun UniversalArCombatScreen(
     playerCallsign: String = "MYTH_OP",
     onMatchCompleted: ((outcome: String, score: Int, kills: Int, deaths: Int, durationSec: Int, xp: Int) -> Unit)? = null,
     onSurvivalStatsRecorded: ((medsUsed: Int, revives: Int, recalls: Int, cratesLooted: Int) -> Unit)? = null,
+    crosshairConfig: com.promyth74.armax.core.common.CrosshairConfig = com.promyth74.armax.core.common.CrosshairConfig(),
+    radarSettings: com.promyth74.armax.core.common.RadarSettings = com.promyth74.armax.core.common.RadarSettings(),
+    hudLayout: com.promyth74.armax.core.common.HudLayoutConfig = com.promyth74.armax.core.common.HudLayoutConfig.forPreset(com.promyth74.armax.core.common.HudLayoutPreset.TACTICAL_2_FINGER),
+    onOpenHudEditor: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -169,6 +174,13 @@ fun UniversalArCombatScreen(
     }
     var showScoreboard by remember { mutableStateOf(false) }
     var showInventory by remember { mutableStateOf(false) }
+    var showTacticalMap by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
+    var showStatsOverlay by remember { mutableStateOf(false) }
+    var showResultsScreen by remember { mutableStateOf(false) }
+    var isCrouched by remember { mutableStateOf(false) }
+    var isSprinting by remember { mutableStateOf(false) }
+    var jumpArc by remember { mutableFloatStateOf(0f) }
     var inventoryFeedback by remember { mutableStateOf<String?>(null) }
     var completionReported by remember(matchNonce) { mutableStateOf(false) }
     val particleEngine = remember { ParticleSystemEngine(qualityProfile.maxParticles) }
@@ -503,7 +515,10 @@ fun UniversalArCombatScreen(
             val now = System.currentTimeMillis()
             val dt = 0.016f
             poseState = imuProvider.currentPose()
-            modeEngine.step(dt, now)
+            if (jumpArc > 0f) jumpArc = (jumpArc - dt * 2.4f).coerceAtLeast(0f)
+            if (!isPaused) {
+                modeEngine.step(dt, now)
+            }
             if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.FINISHED && !completionReported) {
                 completionReported = true
                 val rw = modeEngine.rewards
@@ -875,14 +890,36 @@ fun UniversalArCombatScreen(
                     )
                 }
             } else {
-                val gap = (if (adsActive) 8f else 18f) + (recoilKick * 16f)
-                val len = if (adsActive) 22f else 15f
-                val crossColor = if (adsActive) ArmaxColors.Amber else ArmaxColors.Cyan
-                drawLine(crossColor, Offset(c.x - gap - len, c.y), Offset(c.x - gap, c.y), 3f)
-                drawLine(crossColor, Offset(c.x + gap, c.y), Offset(c.x + gap + len, c.y), 3f)
-                drawLine(crossColor, Offset(c.x, c.y - gap - len), Offset(c.x, c.y - gap), 3f)
-                drawLine(crossColor, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), 3f)
-                drawCircle(ArmaxColors.Crimson, radius = 3f, center = c)
+                val stanceSpread = (if (isCrouched) -5f else 0f) + (if (isSprinting) 9f else 0f) + (jumpArc * 10f)
+                val gap = (crosshairConfig.gapPx + stanceSpread + (if (adsActive) -4f else 6f) + (recoilKick * 16f)).coerceAtLeast(3f)
+                val len = (if (adsActive) 18f else 13f) * crosshairConfig.sizeScale
+                val crossColor = Color(crosshairConfig.colorHex).copy(alpha = crosshairConfig.opacity)
+                val thick = crosshairConfig.thicknessPx
+                when (crosshairConfig.style) {
+                    com.promyth74.armax.core.common.CrosshairStyle.TACTICAL_CROSS -> {
+                        drawLine(crossColor, Offset(c.x - gap - len, c.y), Offset(c.x - gap, c.y), thick)
+                        drawLine(crossColor, Offset(c.x + gap, c.y), Offset(c.x + gap + len, c.y), thick)
+                        drawLine(crossColor, Offset(c.x, c.y - gap - len), Offset(c.x, c.y - gap), thick)
+                        drawLine(crossColor, Offset(c.x, c.y + gap), Offset(c.x, c.y + gap + len), thick)
+                    }
+                    com.promyth74.armax.core.common.CrosshairStyle.PRECISION_DOT -> {
+                        drawCircle(crossColor, radius = 4.5f * crosshairConfig.sizeScale, center = c)
+                    }
+                    com.promyth74.armax.core.common.CrosshairStyle.CIRCLE_DOT -> {
+                        drawCircle(crossColor, radius = gap + len * 0.45f, center = c, style = Stroke(thick))
+                    }
+                    com.promyth74.armax.core.common.CrosshairStyle.CHEVRON -> {
+                        drawLine(crossColor, Offset(c.x - len, c.y + len * 0.55f), c, thick)
+                        drawLine(crossColor, c, Offset(c.x + len, c.y + len * 0.55f), thick)
+                    }
+                    com.promyth74.armax.core.common.CrosshairStyle.DYNAMIC_BRACKET -> {
+                        drawLine(crossColor, Offset(c.x - gap, c.y - len), Offset(c.x - gap, c.y + len), thick)
+                        drawLine(crossColor, Offset(c.x + gap, c.y - len), Offset(c.x + gap, c.y + len), thick)
+                    }
+                }
+                if (crosshairConfig.showCenterDot) {
+                    drawCircle(ArmaxColors.Crimson.copy(alpha = crosshairConfig.opacity), radius = 3f, center = c)
+                }
             }
 
             // Hit marker X
@@ -1006,6 +1043,12 @@ fun UniversalArCombatScreen(
                     HudControlPill("EV+", false) { cameraController.setExposureDelta(+1) }
                 }
                 HudControlPill(
+                    text = "MAP",
+                    active = showTacticalMap,
+                ) {
+                    showTacticalMap = !showTacticalMap
+                }
+                HudControlPill(
                     text = "BAG ${modeEngine.inventory.usedWeight}/${modeEngine.inventory.maxCapacity}",
                     active = showInventory,
                 ) {
@@ -1013,6 +1056,7 @@ fun UniversalArCombatScreen(
                     inventoryFeedback = null
                     combatUiTick += 1L
                 }
+                HudControlPill("PAUSE", isPaused) { isPaused = !isPaused }
                 HudControlPill("EXIT", false, onExit)
             }
         }
@@ -1223,6 +1267,114 @@ fun UniversalArCombatScreen(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        // 7.5) Live Compass Strip (honors RadarSettings)
+        if (radarSettings.compassEnabled && hudLayout.placementOf(com.promyth74.armax.core.common.HudControlId.COMPASS).visible) {
+            CompassStrip(
+                yawDeg = poseState.yawDeg,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp),
+            )
+        }
+
+        // 7.6) Live Tactical Radar Mini-Map (honors RadarSettings & HudLayoutConfig)
+        if (radarSettings.radarEnabled && hudLayout.placementOf(com.promyth74.armax.core.common.HudControlId.RADAR).visible) {
+            TacticalRadarMiniMap(
+                engine = modeEngine,
+                yawDeg = poseState.yawDeg,
+                radarSettings = radarSettings,
+                onClick = { showTacticalMap = true },
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 14.dp, bottom = 56.dp),
+            )
+        }
+
+        // 7.7) Real Stance & Mobility Controls (JUMP / CROUCH / SPRINT — affect crosshair spread, recoil & HUD feedback)
+        if (!showInventory && !isPaused && modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.ACTIVE) {
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp, top = 80.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                HudControlPill(if (isSprinting) "SPRINT ON" else "SPRINT", isSprinting) {
+                    isSprinting = !isSprinting
+                    if (isSprinting) isCrouched = false
+                    emitPopup(if (isSprinting) "SPRINTING" else "WALKING", ArmaxColors.Cyan)
+                }
+                HudControlPill(if (isCrouched) "CROUCHED" else "CROUCH", isCrouched) {
+                    isCrouched = !isCrouched
+                    if (isCrouched) isSprinting = false
+                    emitPopup(if (isCrouched) "CROUCH (TIGHT SPREAD)" else "STANDING", ArmaxColors.Amber)
+                }
+                HudControlPill("JUMP", jumpArc > 0.1f) {
+                    jumpArc = 1.0f
+                    isCrouched = false
+                    emitPopup("JUMP", ArmaxColors.Cyan)
+                }
+            }
+        }
+
+        // 8) Tactical Map Overlay
+        if (showTacticalMap) {
+            TacticalMapOverlay(
+                engine = modeEngine,
+                radarSettings = radarSettings,
+                onClose = { showTacticalMap = false },
+            )
+        }
+
+        // 9) Pause Menu Overlay (actually freezes modeEngine.step())
+        if (isPaused) {
+            PauseMenuOverlay(
+                modeTitle = "${modeEngine.effectiveMode.title} • ${modeEngine.map.name}",
+                onResume = { isPaused = false },
+                onOpenInventory = {
+                    isPaused = false
+                    showInventory = true
+                },
+                onOpenHudEditor = {
+                    isPaused = false
+                    onOpenHudEditor()
+                },
+                onOpenSettings = {
+                    isPaused = false
+                    onOpenSettings()
+                },
+                onRestart = {
+                    isPaused = false
+                    showStatsOverlay = false
+                    showResultsScreen = false
+                    matchNonce += 1
+                },
+                onExit = onExit,
+            )
+        }
+
+        // 10) Victory / Defeat, Stats & Results Overlays
+        if (modeEngine.phase == com.promyth74.armax.core.game.MatchLifecyclePhase.FINISHED) {
+            val outcome = modeEngine.rewards?.outcomeLabel ?: ""
+            val isVictory = outcome.contains("VICTORY", ignoreCase = true) || outcome.contains("WIN", ignoreCase = true) || outcome.contains("#1")
+            when {
+                showResultsScreen -> MatchResultsScreen(
+                    engine = modeEngine,
+                    onContinue = onExit,
+                    onPlayAgain = {
+                        showResultsScreen = false
+                        showStatsOverlay = false
+                        matchNonce += 1
+                    },
+                )
+                showStatsOverlay -> MatchStatsOverlay(
+                    engine = modeEngine,
+                    onClose = { showStatsOverlay = false },
+                )
+                else -> MatchOutcomeOverlay(
+                    engine = modeEngine,
+                    isVictory = isVictory,
+                    onOpenStats = { showStatsOverlay = true },
+                    onOpenResults = { showResultsScreen = true },
+                    onPlayAgain = { matchNonce += 1 },
+                    onExit = onExit,
+                )
+            }
         }
     }
 }
