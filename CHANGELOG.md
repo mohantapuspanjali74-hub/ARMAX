@@ -2,6 +2,30 @@
 
 All notable changes to **ARMAX** by `PRO.MYTH.74` are recorded here.
 
+## [0.14.0-economy-progression] — 2026-12-30 (Prompt 14)
+
+### Added
+- **Economy & Progression Spec (`docs/ECONOMY_AND_PROGRESSION.md`):** Documented 3 offline currencies, dual passes, login streak, daily/weekly missions, achievements, milestones, weapon mastery, reward crates, offline leaderboard, and transactional SQLite security.
+- **Original Currencies & Canvas Emblems (`:core-common/EconomyProgressionModels.kt`, `:core-theme/CurrencyEmblems.kt`):**
+  - Bumped version to `0.14.0-economy-progression` (`VERSION_CODE = 14`).
+  - Added **AR Coins (`ARC`)**, **Diamonds (`DMD`)**, and **Blaster Tokens (`BTK`)** with custom Compose Canvas vector artwork (`ArCoinEmblem`, `DiamondEmblem`, `BlasterTokenEmblem`, `PassShieldEmblem`). Zero real-money purchases.
+- **Dual Passes, Mastery, Crates, Store & Leaderboard (`EconomyCatalog`):**
+  - **Elite Pass (20-tier seasonal free track)** unlocked by Player XP and **Unique ARMAX Pass (10-tier collectible track)** unlocked by Pass Points with exclusive unlocks.
+  - **26-item Offline Store** across all 7 categories (`WEAPON_SKIN`, `CHARACTER`, `ATTACHMENT`, `SCOPE`, `UI_THEME`, `CROSSHAIR`, `CUSTOMIZATION`).
+  - **7-day Login Streak**, **4 Daily Missions**, **4 Weekly Missions**, **6 Kill/Survival Milestones**, **12 Achievements**, **10-level Weapon Mastery**, **4 Reward Crates** (deterministic weighted drops), and **Offline Leaderboard**.
+- **Transactional SQLite Economy & Save Integrity (`:core-data/EconomyModels.kt`, `ArmaxLocalDatabase.kt`):**
+  - Added safe additive migrations for `blaster_tokens`, `checksum`, `blaster_tokens_delta`, `economy_meta`, `weapon_mastery`, and `reward_crates` (1 starter AR Supply Crate seeded once).
+  - Wrapped wallet deltas, store purchases, reward claims, daily login claims, crate opening, and mastery updates in **`db.beginTransaction()` → `setTransactionSuccessful()` → `endTransaction()`**.
+  - Added overflow guard (`MAX_BALANCE = 999_999_999`), negative cost rejection, and SHA-256 save integrity verification (`EconomyValidator`).
+- **UI & Match Integration (`:feature-lobby/LobbyScreen.kt`, `SocialAndProgressionScreens.kt`, `:app/MainActivity.kt`):**
+  - Upgraded **Lobby** wallet badge, **Store** (7 category filters + crate buying), **Wallet** (3 currency cards + integrity badge + 3-currency ledger), **Missions** (`DAILY`, `WEEKLY`, `ACHIEVEMENTS`, `MASTERY` tabs), **Rewards** (`LOGIN & MILESTONES`, `REWARD CRATES`, `LEADERBOARD` tabs), and **Passes** (`ELITE PASS` / `ARMAX PASS` toggle).
+  - Match completion now awards **AR Coins + Diamonds + Blaster Tokens + Weapon Mastery XP + Pass Points**.
+- **Unit Tests:** Added `EconomyProgressionTest` (`:core-common`, 5 tests) and expanded `EconomyAndFontTest` (`:core-data`, 4 tests).
+
+### Verified
+- All module test suites (**25 test classes, 80 tests, 0 failures, 0 errors**) and `:app:assembleDebug` passed (`122,147,092` bytes).
+- Note: Physical multi-restart persistence QA on OPPO F11 and iQOO Z10x requires attached hardware (0 ADB devices in this headless VM).
+
 ## [0.13.0-audio-music-haptics] — 2026-12-30 (Prompt 13)
 
 ### Added

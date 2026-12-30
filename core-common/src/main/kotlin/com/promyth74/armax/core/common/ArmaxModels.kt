@@ -6,8 +6,8 @@ object ArmaxIdentity {
     const val APP_NAME = "ARMAX"
     const val DEVELOPER = "PRO.MYTH.74"
     const val APPLICATION_ID = "com.promyth74.armax"
-    const val VERSION_NAME = "0.13.0-audio-music-haptics"
-    const val VERSION_CODE = 13
+    const val VERSION_NAME = "0.14.0-economy-progression"
+    const val VERSION_CODE = 14
     const val PROTOCOL_VERSION = 1
 
     const val LAN_TCP_CONTROL_PORT = 50741

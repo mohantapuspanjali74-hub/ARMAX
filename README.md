@@ -168,6 +168,15 @@ ARMAX/
 
 ---
 
+## Economy, Currency & Progression (`0.14.0-economy-progression`)
+
+- **3 Original Offline Currencies (Zero Real Money):** **AR Coins (`ARC`)**, **Diamonds (`DMD`)**, and **Blaster Tokens (`BTK`)** rendered with custom Compose Canvas vector emblems.
+- **Dual Passes:** **Elite Pass** (20-tier seasonal free track driven by XP) and **Unique ARMAX Pass** (10-tier collectible track driven by Pass Points with exclusive unlocks).
+- **Full Progression Loop:** Player Level/XP, **10-level Weapon Mastery**, **7-day Login Streak**, **Daily & Weekly Missions**, **6 Kill/Survival Milestones**, **12 Achievements**, **4 Reward Crates** (`AR Supply`, `Blaster Core`, `Diamond Vault`, `Apex Mythic`), and **Offline Leaderboard** vs AI rivals.
+- **Transactional Local Store & Integrity:** **26 Store items across 7 categories** (skins, operator suits, attachments, scopes, UI themes, crosshairs, crates). All mutations run inside SQLite transactions with negative-balance/overflow guards, duplicate-claim protection, and SHA-256 save integrity checksums.
+
+---
+
 ## Build & Test (Developer Setup)
 
 Requires **JDK 21** and **Android SDK API 35** (`ANDROID_HOME` configured):

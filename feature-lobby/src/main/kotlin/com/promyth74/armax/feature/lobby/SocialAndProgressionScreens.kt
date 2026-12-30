@@ -278,7 +278,7 @@ fun CharacterCustomizationScreen(
 }
 
 /**
- * 15. Offline Store Screen (earn-only Credits & Shards — zero real-money billing).
+ * 15. Offline Store Screen (earn-only AR Coins, Diamonds & Blaster Tokens — zero real-money billing).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -287,47 +287,74 @@ fun StoreScreen(
     ownedUnlocks: Set<String>,
     onPurchase: (itemId: String, category: String, label: String, creditsCost: Int, shardsCost: Int) -> Boolean,
     onOpenWallet: () -> Unit,
+    onPurchaseItem: ((com.promyth74.armax.core.common.StoreCatalogItem) -> Boolean)? = null,
+    crateBalances: Map<String, Int> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalArmaxUiTokens.current
-    var msg by remember { mutableStateOf("Earn Credits & Shards in matches & missions — 100% offline, zero real money.") }
+    var selectedCategory by remember { mutableStateOf(com.promyth74.armax.core.common.StoreCategory.ALL) }
+    var msg by remember { mutableStateOf("100% offline store — earn AR Coins, Diamonds & Blaster Tokens in matches. Zero real money.") }
 
-    val catalog = remember {
-        OperatorCatalog.suits.filter { it.priceCredits > 0 }.map {
-            StoreItemDef(it.id, "SUIT", it.label, ItemRarity.EPIC, it.priceCredits, 0)
-        } + WeaponCatalog.weapons.take(6).mapIndexed { i, w ->
-            StoreItemDef("skin_bundle_${w.id}", "SKIN", "${w.name} Hologram Skin", if (i % 2 == 0) ItemRarity.RARE else ItemRarity.LEGENDARY, 300 + i * 90, 0)
-        } + listOf(
-            StoreItemDef("theme_cyber_pack", "PACK", "Neon Tactical Bundle", ItemRarity.LEGENDARY, 0, 120),
-            StoreItemDef("crate_supply_elite", "CRATE", "Elite Supply Crate Token", ItemRarity.RARE, 220, 0),
-        )
+    val items = remember(selectedCategory) {
+        if (selectedCategory == com.promyth74.armax.core.common.StoreCategory.ALL) {
+            com.promyth74.armax.core.common.EconomyCatalog.storeItems
+        } else {
+            com.promyth74.armax.core.common.EconomyCatalog.storeItems.filter { it.category == selectedCategory }
+        }
     }
 
-    Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            ArmaxSectionHeader("ARMORY STORE", "OFFLINE EARNED CURRENCY ONLY")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallUiPill("${wallet.credits} CR  •  ${wallet.shards} SH", ArmaxColors.Amber, ArmaxColors.Obsidian, onOpenWallet)
+            ArmaxSectionHeader("ARMAX STORE", "OFFLINE EARNED CURRENCIES ONLY")
+            CurrencyHeaderBar(wallet, onOpenWallet)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            com.promyth74.armax.core.common.StoreCategory.entries.forEach { cat ->
+                val sel = selectedCategory == cat
+                SmallUiPill(cat.label, if (sel) ArmaxColors.Amber else tokens.elevated, if (sel) ArmaxColors.Obsidian else ArmaxColors.TextSecondary) {
+                    selectedCategory = cat
+                }
             }
         }
         Text(msg, color = tokens.secondaryAccent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            catalog.forEach { item ->
-                val owned = item.id in ownedUnlocks
-                ArmaxGlassCard(modifier = Modifier.width(176.dp), borderAccent = Color(item.rarity.argb).copy(alpha = 0.7f)) {
+            items.forEach { item ->
+                val owned = !item.isConsumable && item.id in ownedUnlocks
+                val crateQty = item.grantsCrate?.let { crateBalances[it.id] ?: 0 } ?: 0
+                ArmaxGlassCard(modifier = Modifier.width(188.dp), borderAccent = Color(item.rarityHex).copy(alpha = 0.72f)) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(item.rarity.label, color = Color(item.rarity.argb), fontSize = 7.sp, fontWeight = FontWeight.Black)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(item.rarityLabel, color = Color(item.rarityHex), fontSize = 7.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (item.grantsCrate != null) "OWN: $crateQty" else item.category.label,
+                                color = ArmaxColors.TextMuted,
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                         Text(item.label, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                        Text(item.category, color = ArmaxColors.TextSecondary, fontSize = 8.sp)
-                        val priceLabel = if (item.shardsCost > 0) "${item.shardsCost} SHARDS" else "${item.creditsCost} CREDITS"
+                        Text(item.subtitle, color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (item.arCoinsCost > 0) {
+                                CostBadge(com.promyth74.armax.core.common.CurrencyType.AR_COINS, item.arCoinsCost, Color(0xFFF5B942))
+                            }
+                            if (item.diamondsCost > 0) {
+                                CostBadge(com.promyth74.armax.core.common.CurrencyType.DIAMONDS, item.diamondsCost, Color(0xFF2CE6D6))
+                            }
+                            if (item.blasterTokensCost > 0) {
+                                CostBadge(com.promyth74.armax.core.common.CurrencyType.BLASTER_TOKENS, item.blasterTokensCost, Color(0xFFFF5A36))
+                            }
+                        }
                         SmallUiPill(
-                            text = if (owned) "OWNED" else "BUY • $priceLabel",
+                            text = if (owned) "OWNED" else if (item.isConsumable) "BUY CRATE" else "UNLOCK",
                             bg = if (owned) Color(0xFF3DDC84) else tokens.accent,
                             fg = if (owned) ArmaxColors.Obsidian else Color.White,
                         ) {
                             if (!owned) {
-                                msg = if (onPurchase(item.id, item.category, item.label, item.creditsCost, item.shardsCost)) {
-                                    "Unlocked ${item.label}!"
+                                val ok = onPurchaseItem?.invoke(item)
+                                    ?: onPurchase(item.id, item.category.name, item.label, item.arCoinsCost, item.diamondsCost)
+                                msg = if (ok) {
+                                    if (item.grantsCrate != null) "Added 1x ${item.label} to Rewards → Crates!" else "Unlocked ${item.label}!"
                                 } else {
                                     "Insufficient balance for ${item.label}."
                                 }
@@ -340,10 +367,8 @@ fun StoreScreen(
     }
 }
 
-private data class StoreItemDef(val id: String, val category: String, val label: String, val rarity: ItemRarity, val creditsCost: Int, val shardsCost: Int)
-
 /**
- * 16. Currency Wallet Screen.
+ * 16. Currency Wallet Screen (AR Coins, Diamonds, Blaster Tokens + Integrity Check + Ledger).
  */
 @Composable
 fun WalletScreen(
@@ -355,22 +380,32 @@ fun WalletScreen(
 ) {
     val tokens = LocalArmaxUiTokens.current
     Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ArmaxSectionHeader("CURRENCY WALLET", "EARNED OFFLINE • ZERO REAL-MONEY PURCHASES")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ArmaxGlassCard(modifier = Modifier.weight(1f), borderAccent = ArmaxColors.Amber) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("TACTICAL CREDITS", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("${wallet.credits}", color = ArmaxColors.Amber, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                    Text("Earned from matches, missions & Battle Pass", color = ArmaxColors.TextMuted, fontSize = 8.sp)
-                }
-            }
-            ArmaxGlassCard(modifier = Modifier.weight(1f), borderAccent = Color(0xFFB36BFF)) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("AETHER SHARDS", color = ArmaxColors.TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("${wallet.shards}", color = Color(0xFFB36BFF), fontSize = 28.sp, fontWeight = FontWeight.Black)
-                    Text("Used for legendary bundles & mythic gear", color = ArmaxColors.TextMuted, fontSize = 8.sp)
-                }
-            }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            ArmaxSectionHeader("CURRENCY WALLET", "EARNED OFFLINE • ZERO REAL-MONEY PURCHASES")
+            Text(
+                text = if (wallet.integrityOk) "SAVE INTEGRITY: VERIFIED" else "SAVE INTEGRITY: GUARD ACTIVE",
+                color = if (wallet.integrityOk) Color(0xFF3DDC84) else ArmaxColors.Crimson,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(tokens.elevated).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            WalletCurrencyCard(
+                type = com.promyth74.armax.core.common.CurrencyType.AR_COINS,
+                amount = wallet.arCoins,
+                modifier = Modifier.weight(1f),
+            )
+            WalletCurrencyCard(
+                type = com.promyth74.armax.core.common.CurrencyType.DIAMONDS,
+                amount = wallet.diamonds,
+                modifier = Modifier.weight(1f),
+            )
+            WalletCurrencyCard(
+                type = com.promyth74.armax.core.common.CurrencyType.BLASTER_TOKENS,
+                amount = wallet.blasterTokens,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallUiPill("GO TO STORE", tokens.accent, Color.White, onOpenStore)
@@ -378,16 +413,18 @@ fun WalletScreen(
         }
         ArmaxSectionHeader("TRANSACTION LEDGER (${transactions.size})")
         if (transactions.isEmpty()) {
-            Text("No transactions yet. Complete a match or claim a mission reward!", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+            Text("No transactions yet. Complete a match, check in daily, or claim a mission reward!", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
         } else {
             transactions.forEach { tx ->
-                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(tokens.elevated).padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(tokens.elevated).padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(tx.reason, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     val deltaStr = buildString {
-                        if (tx.creditsDelta != 0) append("${if (tx.creditsDelta > 0) "+" else ""}${tx.creditsDelta} CR ")
-                        if (tx.shardsDelta != 0) append("${if (tx.shardsDelta > 0) "+" else ""}${tx.shardsDelta} SH")
-                    }
-                    Text(deltaStr, color = if (tx.creditsDelta >= 0 && tx.shardsDelta >= 0) Color(0xFF3DDC84) else ArmaxColors.Crimson, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        if (tx.arCoinsDelta != 0) append("${if (tx.arCoinsDelta > 0) "+" else ""}${tx.arCoinsDelta} ARC  ")
+                        if (tx.diamondsDelta != 0) append("${if (tx.diamondsDelta > 0) "+" else ""}${tx.diamondsDelta} DMD  ")
+                        if (tx.blasterTokensDelta != 0) append("${if (tx.blasterTokensDelta > 0) "+" else ""}${tx.blasterTokensDelta} BTK")
+                    }.trim()
+                    val positive = tx.arCoinsDelta >= 0 && tx.diamondsDelta >= 0 && tx.blasterTokensDelta >= 0
+                    Text(deltaStr, color = if (positive) Color(0xFF3DDC84) else ArmaxColors.Crimson, fontSize = 9.sp, fontWeight = FontWeight.Black)
                 }
             }
         }
@@ -395,7 +432,7 @@ fun WalletScreen(
 }
 
 /**
- * 17. Missions Screen (dynamic progress driven by real profile & survival_stats).
+ * 17. Missions, Achievements & Weapon Mastery Screen.
  */
 @Composable
 fun MissionsScreen(
@@ -403,29 +440,114 @@ fun MissionsScreen(
     survivalStats: SurvivalStatsRecord,
     claimedKeys: Set<String>,
     onClaimMission: (rewardKey: String, title: String, credits: Int, shards: Int, xp: Long) -> Unit,
+    onClaimBundle: ((rewardKey: String, title: String, bundle: com.promyth74.armax.core.common.CurrencyBundle) -> Unit)? = null,
+    weaponMastery: List<com.promyth74.armax.core.data.WeaponMasteryRecord> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalArmaxUiTokens.current
+    var tab by remember { mutableStateOf("DAILY") }
+    val dayKey = remember { com.promyth74.armax.core.data.EconomyValidator.dailyBucketKey() }
+    val weekKey = remember { com.promyth74.armax.core.data.EconomyValidator.weeklyBucketKey() }
+    val bestMasteryLv = weaponMastery.maxOfOrNull { it.level } ?: 1
+
+    fun metricValue(metric: String): Int = when (metric) {
+        "MATCHES" -> profile.matchesPlayed
+        "KILLS" -> profile.kills
+        "WINS" -> profile.wins
+        "MEDS" -> survivalStats.medsUsed
+        "REVIVES" -> survivalStats.revivesCompleted
+        "CRATES" -> survivalStats.cratesLooted
+        "LEVEL" -> profile.level
+        "MASTERY_LV" -> bestMasteryLv
+        "BEST_WAVE" -> profile.bestSoloWave
+        else -> 0
+    }
+
+    fun claim(key: String, title: String, bundle: com.promyth74.armax.core.common.CurrencyBundle) {
+        if (onClaimBundle != null) {
+            onClaimBundle(key, title, bundle)
+        } else {
+            onClaimMission(key, title, bundle.arCoins, bundle.diamonds, bundle.xp)
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ArmaxSectionHeader("MISSIONS & CONTRACTS", "LIVE OFFLINE PROGRESS")
-        ProgressionCatalog.missions.forEach { m ->
-            val current = m.currentValue(profile.kills, profile.matchesPlayed, profile.wins, survivalStats.medsUsed, survivalStats.revivesCompleted, survivalStats.cratesLooted).coerceAtMost(m.target)
-            val key = "mission_${m.id}"
-            val claimed = key in claimedKeys
-            val ready = current >= m.target && !claimed
-            ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (ready) Color(0xFF3DDC84) else tokens.border) {
-                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("[${m.category}] ${m.title}", color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        Text("Progress: $current / ${m.target}  •  +${m.rewardCredits} CR  +${m.rewardShards} SH  +${m.rewardXp} XP", color = ArmaxColors.TextSecondary, fontSize = 9.sp)
-                        LinearProgressIndicator(progress = { (current.toFloat() / m.target).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(0.9f).height(4.dp), color = if (ready) Color(0xFF3DDC84) else tokens.secondaryAccent, trackColor = tokens.surface)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            ArmaxSectionHeader("MISSIONS, ACHIEVEMENTS & MASTERY", "LOCAL DATE $dayKey")
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("DAILY", "WEEKLY", "ACHIEVEMENTS", "MASTERY").forEach { t ->
+                    SmallUiPill(t, if (tab == t) ArmaxColors.Amber else tokens.elevated, if (tab == t) ArmaxColors.Obsidian else ArmaxColors.TextSecondary) { tab = t }
+                }
+            }
+        }
+
+        when (tab) {
+            "DAILY" -> {
+                com.promyth74.armax.core.common.EconomyCatalog.dailyMissions.forEach { m ->
+                    val current = metricValue(m.metric).coerceAtMost(m.target)
+                    val key = "daily_${dayKey}_${m.id}"
+                    MissionCard(m.title, m.description, current, m.target, key in claimedKeys, m.reward) {
+                        claim(key, "Daily: ${m.title}", m.reward)
                     }
-                    SmallUiPill(
-                        text = if (claimed) "CLAIMED" else if (ready) "CLAIM" else "ACTIVE",
-                        bg = if (claimed) tokens.elevated else if (ready) Color(0xFF3DDC84) else tokens.surface,
-                        fg = if (ready) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
-                    ) {
-                        if (ready) onClaimMission(key, "Mission: ${m.title}", m.rewardCredits, m.rewardShards, m.rewardXp.toLong())
+                }
+            }
+            "WEEKLY" -> {
+                com.promyth74.armax.core.common.EconomyCatalog.weeklyMissions.forEach { m ->
+                    val current = metricValue(m.metric).coerceAtMost(m.target)
+                    val key = "weekly_${weekKey}_${m.id}"
+                    MissionCard(m.title, m.description, current, m.target, key in claimedKeys, m.reward) {
+                        claim(key, "Weekly: ${m.title}", m.reward)
+                    }
+                }
+            }
+            "ACHIEVEMENTS" -> {
+                com.promyth74.armax.core.common.EconomyCatalog.achievements.forEach { a ->
+                    val current = when (a.id) {
+                        "ach_first_match" -> profile.matchesPlayed
+                        "ach_kills_10", "ach_kills_25", "ach_kills_100" -> profile.kills
+                        "ach_wins_1", "ach_wins_10" -> profile.wins
+                        "ach_med_5" -> survivalStats.medsUsed
+                        "ach_revive_1" -> survivalStats.revivesCompleted
+                        "ach_crate_5" -> survivalStats.cratesLooted
+                        "ach_level_3" -> profile.level
+                        "ach_mastery_2", "ach_mastery_5" -> bestMasteryLv
+                        else -> 0
+                    }.coerceAtMost(a.target)
+                    val key = "ach_${a.id}"
+                    MissionCard("[${a.category}] ${a.title}", a.description, current, a.target, key in claimedKeys, a.reward) {
+                        claim(key, "Achievement: ${a.title}", a.reward)
+                    }
+                }
+            }
+            "MASTERY" -> {
+                if (weaponMastery.isEmpty()) {
+                    Text("Complete a match with any blaster to start earning Weapon Mastery XP and Blaster Tokens!", color = ArmaxColors.TextSecondary, fontSize = 10.sp)
+                }
+                val displayList = if (weaponMastery.isNotEmpty()) weaponMastery else {
+                    WeaponCatalog.weapons.take(4).map { com.promyth74.armax.core.data.WeaponMasteryRecord(it.id) }
+                }
+                displayList.forEach { wm ->
+                    val w = WeaponCatalog.weaponById(wm.weaponId)
+                    val tier = com.promyth74.armax.core.common.EconomyCatalog.weaponMasteryLevels.firstOrNull { it.level == wm.level }
+                        ?: com.promyth74.armax.core.common.EconomyCatalog.weaponMasteryLevels.first()
+                    val key = "mastery_${wm.weaponId}_lv${wm.level}"
+                    val claimed = key in claimedKeys
+                    val canClaim = wm.level >= 2 && !claimed
+                    ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (canClaim) ArmaxColors.Amber else tokens.border) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${w.code} ${w.name}  •  LV.${wm.level} ${tier.title.uppercase()}", color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                Text("XP ${wm.xp}  •  ${wm.kills} Kills  •  ${wm.matches} Matches  •  Reward: ${bundleSummary(tier.reward)}", color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                                LinearProgressIndicator(progress = { wm.progress }, modifier = Modifier.fillMaxWidth(0.88f).height(4.dp), color = Color(0xFFFF5A36), trackColor = tokens.surface)
+                            }
+                            SmallUiPill(
+                                text = if (claimed) "CLAIMED" else if (canClaim) "CLAIM" else "LV.2+",
+                                bg = if (claimed) tokens.elevated else if (canClaim) ArmaxColors.Amber else tokens.surface,
+                                fg = if (canClaim) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                            ) {
+                                if (canClaim) claim(key, "Mastery ${w.code} Lv.${wm.level}", tier.reward)
+                            }
+                        }
                     }
                 }
             }
@@ -434,43 +556,155 @@ fun MissionsScreen(
 }
 
 /**
- * 18. Rewards Screen (milestone crates & offline streak claims).
+ * 18. Rewards Screen (7-Day Login Streak, Milestones, Reward Crates & Offline Leaderboard).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RewardsScreen(
     profile: PlayerProfileRecord,
     claimedKeys: Set<String>,
     onClaimReward: (key: String, title: String, credits: Int, shards: Int, xp: Long) -> Unit,
+    survivalStats: SurvivalStatsRecord = SurvivalStatsRecord(),
+    economyMeta: com.promyth74.armax.core.data.EconomyMetaRecord = com.promyth74.armax.core.data.EconomyMetaRecord(),
+    crateBalances: Map<String, Int> = emptyMap(),
+    onClaimDailyLogin: (() -> com.promyth74.armax.core.common.DailyLoginDay?)? = null,
+    onClaimBundle: ((key: String, title: String, bundle: com.promyth74.armax.core.common.CurrencyBundle) -> Unit)? = null,
+    onOpenCrate: ((com.promyth74.armax.core.common.RewardCrateType) -> com.promyth74.armax.core.common.CrateDropOutcome?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalArmaxUiTokens.current
-    val items = listOf(
-        Triple("daily_login_1", "Daily Check-In Supply", Triple(150, 25, 100L)),
-        Triple("milestone_lv2", "Rank Level 2 Crate", Triple(250, 40, 120L)),
-        Triple("milestone_kills10", "10 Eliminations Medal", Triple(350, 60, 200L)),
-        Triple("milestone_veteran", "PRO.MYTH.74 Launch Gift", Triple(500, 100, 250L)),
-    )
-    Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ArmaxSectionHeader("REWARDS & MILESTONES", "LEVEL ${profile.level} • ${profile.kills} KILLS")
-        items.forEach { (key, title, rw) ->
-            val claimed = key in claimedKeys
-            val unlocked = when (key) {
-                "milestone_lv2" -> profile.level >= 2
-                "milestone_kills10" -> profile.kills >= 10
-                else -> true
+    var tab by remember { mutableStateOf("LOGIN & MILESTONES") }
+    var lastCrateDrop by remember { mutableStateOf<com.promyth74.armax.core.common.CrateDropOutcome?>(null) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    val todayEpoch = remember { com.promyth74.armax.core.data.EconomyValidator.currentEpochDay() }
+    val loginClaimedToday = economyMeta.lastLoginEpochDay == todayEpoch
+
+    Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            ArmaxSectionHeader("REWARDS, CRATES & RANKING", "LEVEL ${profile.level} • STREAK DAY ${economyMeta.loginStreakDay}")
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("LOGIN & MILESTONES", "REWARD CRATES", "LEADERBOARD").forEach { t ->
+                    SmallUiPill(t, if (tab == t) ArmaxColors.Amber else tokens.elevated, if (tab == t) ArmaxColors.Obsidian else ArmaxColors.TextSecondary) { tab = t }
+                }
             }
-            ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (unlocked && !claimed) ArmaxColors.Amber else tokens.border) {
-                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(title, color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        Text("+${rw.first} Credits  •  +${rw.second} Shards  •  +${rw.third} XP", color = ArmaxColors.Amber, fontSize = 9.sp)
-                    }
+        }
+        feedback?.let { Text(it, color = Color(0xFF3DDC84), fontSize = 9.sp, fontWeight = FontWeight.Black) }
+
+        when (tab) {
+            "LOGIN & MILESTONES" -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("7-DAY OFFLINE LOGIN STREAK", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     SmallUiPill(
-                        text = if (claimed) "CLAIMED" else if (unlocked) "CLAIM" else "LOCKED",
-                        bg = if (claimed) tokens.elevated else if (unlocked) ArmaxColors.Amber else tokens.surface,
-                        fg = if (unlocked && !claimed) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                        text = if (loginClaimedToday) "CHECKED IN TODAY" else "CLAIM DAY ${(economyMeta.loginStreakDay % 7) + 1}",
+                        bg = if (loginClaimedToday) tokens.elevated else Color(0xFF3DDC84),
+                        fg = if (loginClaimedToday) ArmaxColors.TextSecondary else ArmaxColors.Obsidian,
                     ) {
-                        if (unlocked && !claimed) onClaimReward(key, title, rw.first, rw.second, rw.third)
+                        if (!loginClaimedToday) {
+                            val claimed = onClaimDailyLogin?.invoke()
+                            if (claimed != null) feedback = "Claimed ${claimed.title}: ${bundleSummary(claimed.reward)}"
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    com.promyth74.armax.core.common.EconomyCatalog.dailyLoginStreak.forEach { d ->
+                        val done = d.day <= economyMeta.loginStreakDay
+                        val isNext = !loginClaimedToday && d.day == (economyMeta.loginStreakDay % 7) + 1
+                        ArmaxGlassCard(modifier = Modifier.weight(1f), borderAccent = if (isNext) ArmaxColors.Amber else if (done) Color(0xFF3DDC84) else tokens.border) {
+                            Column(modifier = Modifier.padding(7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("D${d.day}", color = if (isNext) ArmaxColors.Amber else ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                Text("+${d.reward.arCoins} ARC", color = Color(0xFFF5B942), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                if (d.reward.diamonds > 0) Text("+${d.reward.diamonds} DMD", color = Color(0xFF2CE6D6), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                if (d.reward.blasterTokens > 0) Text("+${d.reward.blasterTokens} BTK", color = Color(0xFFFF5A36), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                if (d.reward.crateType != null) Text("CRATE!", color = Color(0xFFB36BFF), fontSize = 7.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+
+                Text("KILL & SURVIVAL MILESTONES", color = tokens.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 4.dp))
+                com.promyth74.armax.core.common.EconomyCatalog.milestoneMissions.forEach { m ->
+                    val current = when (m.metric) {
+                        "KILLS" -> profile.kills
+                        "MEDS" -> survivalStats.medsUsed
+                        "CRATES" -> survivalStats.cratesLooted
+                        "WINS" -> profile.wins
+                        "LEVEL" -> profile.level
+                        else -> 0
+                    }.coerceAtMost(m.target)
+                    val key = "ms_${m.id}"
+                    MissionCard(m.title, m.description, current, m.target, key in claimedKeys, m.reward) {
+                        if (onClaimBundle != null) onClaimBundle(key, m.title, m.reward)
+                        else onClaimReward(key, m.title, m.reward.arCoins, m.reward.diamonds, m.reward.xp)
+                    }
+                }
+            }
+            "REWARD CRATES" -> {
+                lastCrateDrop?.let { drop ->
+                    ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = Color(drop.colorHex)) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text("LAST CRATE DROP • ${drop.rarityLabel}", color = Color(drop.colorHex), fontSize = 8.sp, fontWeight = FontWeight.Black)
+                                Text(drop.title, color = ArmaxColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                Text("+${drop.arCoins} ARC  •  +${drop.diamonds} DMD  •  +${drop.blasterTokens} BTK", color = ArmaxColors.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (drop.unlockedItemLabel != null) {
+                                Text("NEW UNLOCK!", color = Color(0xFF3DDC84), fontSize = 9.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    com.promyth74.armax.core.common.RewardCrateType.entries.forEach { ct ->
+                        val qty = crateBalances[ct.id] ?: 0
+                        ArmaxGlassCard(modifier = Modifier.width(205.dp), borderAccent = Color(ct.colorHex)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(ct.rarityLabel, color = Color(ct.colorHex), fontSize = 8.sp, fontWeight = FontWeight.Black)
+                                Text(ct.label, color = ArmaxColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                                Text(ct.description, color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                                Text("IN INVENTORY: $qty", color = if (qty > 0) Color(0xFF3DDC84) else ArmaxColors.TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                                SmallUiPill(
+                                    text = if (qty > 0) "OPEN CRATE" else "GET IN STORE",
+                                    bg = if (qty > 0) Color(ct.colorHex) else tokens.elevated,
+                                    fg = if (qty > 0) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+                                ) {
+                                    if (qty > 0) {
+                                        val res = onOpenCrate?.invoke(ct)
+                                        if (res != null) {
+                                            lastCrateDrop = res
+                                            feedback = "Opened ${ct.label}: ${res.title}!"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "LEADERBOARD" -> {
+                val rows = com.promyth74.armax.core.common.EconomyCatalog.buildOfflineLeaderboard(
+                    localCallsign = profile.callsign,
+                    level = profile.level,
+                    totalXp = profile.totalXp,
+                    kills = profile.kills,
+                    wins = profile.wins,
+                )
+                ArmaxSectionHeader("OFFLINE TACTICAL LEADERBOARD", "RANKED LOCALLY VS AI RIVALS")
+                rows.forEach { entry ->
+                    val bg = if (entry.isLocalPlayer) tokens.accent.copy(alpha = 0.25f) else tokens.elevated
+                    val borderCol = if (entry.isLocalPlayer) ArmaxColors.Amber else tokens.border
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(bg).border(1.dp, borderCol, RoundedCornerShape(4.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("#${entry.rank}", color = if (entry.rank <= 3) ArmaxColors.Amber else ArmaxColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(28.dp))
+                            Column {
+                                Text(if (entry.isLocalPlayer) "${entry.callsign} (YOU)" else entry.callsign, color = ArmaxColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                Text("LV.${entry.level}  •  ${entry.kills} Kills  •  ${entry.wins} Wins  •  ${entry.totalXp} XP", color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                            }
+                        }
+                        Text("${entry.rating} PTS", color = if (entry.isLocalPlayer) ArmaxColors.Amber else tokens.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
                 }
             }
@@ -479,31 +713,57 @@ fun RewardsScreen(
 }
 
 /**
- * 19. Battle Pass Screen (Season 1: PHANTOM SECTOR, 20 tiers unlocked by real player XP).
+ * 19. Dual Pass Screen: Seasonal Elite Pass (20-Tier Free Track) & Unique ARMAX Pass (10-Tier Collectible Track).
  */
 @Composable
 fun BattlePassScreen(
     profile: PlayerProfileRecord,
     claimedKeys: Set<String>,
     onClaimTier: (key: String, title: String, credits: Int, shards: Int) -> Unit,
+    economyMeta: com.promyth74.armax.core.data.EconomyMetaRecord = com.promyth74.armax.core.data.EconomyMetaRecord(),
+    onClaimPassBundle: ((key: String, title: String, bundle: com.promyth74.armax.core.common.CurrencyBundle, exclusiveUnlockId: String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalArmaxUiTokens.current
+    var showArmaxPass by remember { mutableStateOf(false) }
+
     Column(modifier = modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ArmaxSectionHeader("SEASON 1 PASS: PHANTOM SECTOR", "XP ${profile.totalXp} • 20 FREE EARNED TIERS")
-        ProgressionCatalog.battlePassTiers.forEach { t ->
-            val key = "bp_s1_t${t.tier}"
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                com.promyth74.armax.core.theme.PassShieldEmblem(
+                    accentColor = if (showArmaxPass) Color(0xFFB36BFF) else ArmaxColors.Amber,
+                    isArmaxPass = showArmaxPass,
+                    size = 28.dp,
+                )
+                ArmaxSectionHeader(
+                    if (showArmaxPass) "UNIQUE ARMAX PASS" else "ELITE PASS — SEASON 1",
+                    if (showArmaxPass) "${economyMeta.passPoints} PASS PTS • 10 COLLECTIBLE TIERS" else "${profile.totalXp} XP • 20 FREE TRACK TIERS",
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                SmallUiPill("ELITE PASS (20)", if (!showArmaxPass) ArmaxColors.Amber else tokens.elevated, if (!showArmaxPass) ArmaxColors.Obsidian else ArmaxColors.TextSecondary) { showArmaxPass = false }
+                SmallUiPill("ARMAX PASS (10)", if (showArmaxPass) Color(0xFFB36BFF) else tokens.elevated, if (showArmaxPass) ArmaxColors.Obsidian else ArmaxColors.TextSecondary) { showArmaxPass = true }
+            }
+        }
+
+        val tiers = if (showArmaxPass) com.promyth74.armax.core.common.EconomyCatalog.armaxPassTiers else com.promyth74.armax.core.common.EconomyCatalog.elitePassTiers
+        val currentPts = if (showArmaxPass) economyMeta.passPoints else profile.totalXp
+        val keyPrefix = if (showArmaxPass) "armaxp_t" else "bp_s1_t"
+        val accent = if (showArmaxPass) Color(0xFFB36BFF) else tokens.secondaryAccent
+
+        tiers.forEach { t ->
+            val key = "$keyPrefix${t.tier}"
             val claimed = key in claimedKeys
-            val unlocked = profile.totalXp >= t.requiredXp
-            ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (unlocked && !claimed) tokens.secondaryAccent else tokens.border) {
+            val unlocked = currentPts >= t.requiredPoints
+            ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (unlocked && !claimed) accent else tokens.border) {
                 Row(modifier = Modifier.fillMaxWidth().padding(9.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(if (unlocked) tokens.accent else tokens.elevated), contentAlignment = Alignment.Center) {
-                            Text("${t.tier}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(if (unlocked) accent else tokens.elevated), contentAlignment = Alignment.Center) {
+                            Text("${t.tier}", color = if (unlocked) ArmaxColors.Obsidian else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
                         }
                         Column {
                             Text(t.title, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                            Text("Req ${t.requiredXp} XP  •  +${t.rewardCredits} CR  +${t.rewardShards} SH", color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                            Text("${t.subtitle}  •  ${bundleSummary(t.reward)}", color = ArmaxColors.TextSecondary, fontSize = 8.sp)
                         }
                     }
                     SmallUiPill(
@@ -511,10 +771,91 @@ fun BattlePassScreen(
                         bg = if (claimed) tokens.elevated else if (unlocked) ArmaxColors.Amber else tokens.surface,
                         fg = if (unlocked && !claimed) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
                     ) {
-                        if (unlocked && !claimed) onClaimTier(key, "Pass Tier ${t.tier}", t.rewardCredits, t.rewardShards)
+                        if (unlocked && !claimed) {
+                            if (onClaimPassBundle != null) {
+                                onClaimPassBundle(key, t.title, t.reward, t.exclusiveUnlockId)
+                            } else {
+                                onClaimTier(key, t.title, t.reward.arCoins, t.reward.diamonds)
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun bundleSummary(b: com.promyth74.armax.core.common.CurrencyBundle): String = buildString {
+    if (b.arCoins > 0) append("+${b.arCoins} ARC  ")
+    if (b.diamonds > 0) append("+${b.diamonds} DMD  ")
+    if (b.blasterTokens > 0) append("+${b.blasterTokens} BTK  ")
+    if (b.xp > 0) append("+${b.xp} XP  ")
+    if (b.passPoints > 0) append("+${b.passPoints} PP  ")
+    if (b.crateType != null && b.crateCount > 0) append("+${b.crateCount}x ${b.crateType!!.label}")
+}.trim()
+
+@Composable
+private fun CurrencyHeaderBar(wallet: WalletBalanceRecord, onClick: () -> Unit) {
+    val tokens = LocalArmaxUiTokens.current
+    Row(
+        modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(tokens.elevated).border(1.dp, ArmaxColors.Amber.copy(alpha = 0.5f), RoundedCornerShape(5.dp)).clickable { onClick() }.padding(horizontal = 9.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CostBadge(com.promyth74.armax.core.common.CurrencyType.AR_COINS, wallet.arCoins, Color(0xFFF5B942))
+        CostBadge(com.promyth74.armax.core.common.CurrencyType.DIAMONDS, wallet.diamonds, Color(0xFF2CE6D6))
+        CostBadge(com.promyth74.armax.core.common.CurrencyType.BLASTER_TOKENS, wallet.blasterTokens, Color(0xFFFF5A36))
+    }
+}
+
+@Composable
+private fun CostBadge(type: com.promyth74.armax.core.common.CurrencyType, amount: Int, color: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        com.promyth74.armax.core.theme.CurrencyEmblem(type, 13.dp)
+        Text("$amount", color = color, fontSize = 9.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun WalletCurrencyCard(type: com.promyth74.armax.core.common.CurrencyType, amount: Int, modifier: Modifier = Modifier) {
+    val col = Color(type.colorHex)
+    ArmaxGlassCard(modifier = modifier, borderAccent = col) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                com.promyth74.armax.core.theme.CurrencyEmblem(type, 22.dp)
+                Text(type.label.uppercase(), color = col, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            }
+            Text("$amount", color = ArmaxColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            Text(type.description, color = ArmaxColors.TextMuted, fontSize = 8.sp)
+        }
+    }
+}
+
+@Composable
+private fun MissionCard(
+    title: String,
+    description: String,
+    current: Int,
+    target: Int,
+    claimed: Boolean,
+    reward: com.promyth74.armax.core.common.CurrencyBundle,
+    onClaim: () -> Unit,
+) {
+    val tokens = LocalArmaxUiTokens.current
+    val ready = current >= target && !claimed
+    ArmaxGlassCard(modifier = Modifier.fillMaxWidth(), borderAccent = if (ready) Color(0xFF3DDC84) else tokens.border) {
+        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = ArmaxColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Text("$description  •  $current / $target", color = ArmaxColors.TextSecondary, fontSize = 8.sp)
+                Text(bundleSummary(reward), color = ArmaxColors.Amber, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                LinearProgressIndicator(progress = { (current.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(0.9f).height(4.dp), color = if (ready) Color(0xFF3DDC84) else tokens.secondaryAccent, trackColor = tokens.surface)
+            }
+            SmallUiPill(
+                text = if (claimed) "CLAIMED" else if (ready) "CLAIM" else "ACTIVE",
+                bg = if (claimed) tokens.elevated else if (ready) Color(0xFF3DDC84) else tokens.surface,
+                fg = if (ready) ArmaxColors.Obsidian else ArmaxColors.TextSecondary,
+            ) { if (ready) onClaim() }
         }
     }
 }
@@ -541,3 +882,4 @@ private fun SmallUiPill(text: String, bg: Color, fg: Color, onClick: () -> Unit)
         modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(bg).clickable { onClick() }.padding(horizontal = 8.dp, vertical = 5.dp),
     )
 }
+

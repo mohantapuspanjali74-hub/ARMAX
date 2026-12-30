@@ -205,6 +205,9 @@ private fun ArmaxAppShell(
     var ownedUnlocks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var claimedRewards by remember { mutableStateOf<Set<String>>(emptySet()) }
     var friends by remember { mutableStateOf<List<com.promyth74.armax.core.data.FriendRecord>>(emptyList()) }
+    var economyMeta by remember { mutableStateOf(com.promyth74.armax.core.data.EconomyMetaRecord()) }
+    var crateBalances by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var weaponMastery by remember { mutableStateOf<List<com.promyth74.armax.core.data.WeaponMasteryRecord>>(emptyList()) }
     var bundledAssetCount by remember { mutableIntStateOf(0) }
     var customAssetCount by remember { mutableIntStateOf(0) }
     var customAssetsKb by remember { mutableLongStateOf(0L) }
@@ -221,10 +224,13 @@ private fun ArmaxAppShell(
         playerProfile = container.database.getOrCreateProfile()
         survivalStats = container.database.getSurvivalStats()
         wallet = container.database.getWalletBalance()
-        transactions = container.database.recentTransactions(20)
+        transactions = container.database.recentTransactions(25)
         ownedUnlocks = container.database.listOwnedUnlocks()
         claimedRewards = container.database.listClaimedRewards()
         friends = container.database.listFriends()
+        economyMeta = container.database.getEconomyMeta()
+        crateBalances = container.database.listCrateBalances()
+        weaponMastery = container.database.listWeaponMastery()
     }
 
     var loadingProgress by remember { mutableFloatStateOf(0f) }
@@ -545,9 +551,15 @@ private fun ArmaxAppShell(
                         ),
                         xpEarned = xp.toLong(),
                     )
-                    val crEarned = (scoreVal / 4 + 25).coerceAtLeast(15)
-                    val shEarned = (xp / 10).coerceAtLeast(5)
-                    container.database.applyWalletDelta("Match: ${selectedMode.title}", crEarned, shEarned)
+                    val coinsEarned = (scoreVal / 4 + 35 + if (isWin) 80 else 0).coerceAtLeast(25)
+                    val diamondsEarned = if (isWin) 15 else 5
+                    val tokensEarned = (killsVal * 2 + if (isWin) 10 else 4).coerceAtLeast(4)
+                    container.database.applyWalletDelta3("Match: ${selectedMode.title}", coinsEarned, diamondsEarned, tokensEarned)
+                    container.database.recordWeaponMatchMastery(
+                        weaponId = activeBuild.frameId,
+                        killsDelta = killsVal,
+                        xpDelta = (xp.toLong() / 2L + killsVal * 20L).coerceAtLeast(25L),
+                    )
                     refreshEconomySync()
                     recentMatches = container.database.recentMatches(8)
                 }
@@ -967,6 +979,20 @@ private fun ArmaxAppShell(
                                     ok
                                 },
                                 onOpenWallet = { navigate(ArmaxRoute.Wallet) },
+                                onPurchaseItem = { item ->
+                                    val ok = container.database.purchaseUnlock3(
+                                        itemId = item.id,
+                                        category = item.category.name,
+                                        label = item.label,
+                                        arCoinsCost = item.arCoinsCost,
+                                        diamondsCost = item.diamondsCost,
+                                        blasterTokensCost = item.blasterTokensCost,
+                                        grantsCrate = item.grantsCrate,
+                                    )
+                                    if (ok) refreshEconomySync()
+                                    ok
+                                },
+                                crateBalances = crateBalances,
                             )
                             ArmaxRoute.Wallet -> com.promyth74.armax.feature.lobby.WalletScreen(
                                 wallet = wallet,
@@ -985,6 +1011,14 @@ private fun ArmaxAppShell(
                                         }
                                     }
                                 },
+                                onClaimBundle = { key, title, bundle ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardBundleOnce(key, title, bundle)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
+                                weaponMastery = weaponMastery,
                             )
                             ArmaxRoute.Rewards -> com.promyth74.armax.feature.lobby.RewardsScreen(
                                 profile = playerProfile,
@@ -996,6 +1030,26 @@ private fun ArmaxAppShell(
                                         }
                                     }
                                 },
+                                survivalStats = survivalStats,
+                                economyMeta = economyMeta,
+                                crateBalances = crateBalances,
+                                onClaimDailyLogin = {
+                                    val claimed = container.database.claimDailyLoginReward()
+                                    if (claimed != null) refreshEconomySync()
+                                    claimed
+                                },
+                                onClaimBundle = { key, title, bundle ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardBundleOnce(key, title, bundle)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
+                                onOpenCrate = { crateType ->
+                                    val drop = container.database.openCrateTransaction(crateType)
+                                    if (drop != null) refreshEconomySync()
+                                    drop
+                                },
                             )
                             ArmaxRoute.BattlePass -> com.promyth74.armax.feature.lobby.BattlePassScreen(
                                 profile = playerProfile,
@@ -1003,6 +1057,14 @@ private fun ArmaxAppShell(
                                 onClaimTier = { key, title, cr, sh ->
                                     scope.launch(Dispatchers.IO) {
                                         if (container.database.claimRewardOnce(key, title, cr, sh)) {
+                                            refreshEconomySync()
+                                        }
+                                    }
+                                },
+                                economyMeta = economyMeta,
+                                onClaimPassBundle = { key, title, bundle, unlockId ->
+                                    scope.launch(Dispatchers.IO) {
+                                        if (container.database.claimRewardBundleOnce(key, title, bundle, unlockId)) {
                                             refreshEconomySync()
                                         }
                                     }

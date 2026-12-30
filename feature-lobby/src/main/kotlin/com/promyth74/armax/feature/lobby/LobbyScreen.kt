@@ -163,9 +163,22 @@ fun LobbyScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ArmaxGlassCard(borderAccent = ArmaxColors.Amber.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth().clickable { onOpenWallet() }) {
                         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column {
-                                Text("WALLET", color = ArmaxColors.TextSecondary, fontSize = 7.sp, fontWeight = FontWeight.Bold)
-                                Text("${wallet.credits} CR  •  ${wallet.shards} SH", color = ArmaxColors.Amber, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("ARMAX WALLET", color = ArmaxColors.TextSecondary, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        com.promyth74.armax.core.theme.ArCoinEmblem(12.dp)
+                                        Text("${wallet.arCoins}", color = ArmaxColors.Amber, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        com.promyth74.armax.core.theme.DiamondEmblem(12.dp)
+                                        Text("${wallet.diamonds}", color = Color(0xFF2CE6D6), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        com.promyth74.armax.core.theme.BlasterTokenEmblem(12.dp)
+                                        Text("${wallet.blasterTokens}", color = Color(0xFFFF5A36), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                    }
+                                }
                             }
                             Text("PASS →", color = tokens.secondaryAccent, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.clickable { onOpenBattlePass() })
                         }

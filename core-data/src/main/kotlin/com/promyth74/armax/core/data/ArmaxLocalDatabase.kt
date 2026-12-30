@@ -157,6 +157,51 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    private fun ensurePrompt14Tables(db: SQLiteDatabase) {
+        // Safe additive column migrations for pre-Prompt-14 installs
+        runCatching { db.execSQL("ALTER TABLE wallet_state ADD COLUMN blaster_tokens INTEGER NOT NULL DEFAULT 45") }
+        runCatching { db.execSQL("ALTER TABLE wallet_state ADD COLUMN checksum TEXT NOT NULL DEFAULT ''") }
+        runCatching { db.execSQL("ALTER TABLE wallet_transactions ADD COLUMN blaster_tokens_delta INTEGER NOT NULL DEFAULT 0") }
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS economy_meta (
+                id INTEGER PRIMARY KEY,
+                pass_points INTEGER NOT NULL DEFAULT 0,
+                login_streak_day INTEGER NOT NULL DEFAULT 0,
+                last_login_epoch_day INTEGER NOT NULL DEFAULT -1,
+                crates_opened INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "INSERT OR IGNORE INTO economy_meta (id, pass_points, login_streak_day, last_login_epoch_day, crates_opened, updated_at_ms) VALUES (1, 0, 0, -1, 0, ?)",
+            arrayOf(System.currentTimeMillis()),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS weapon_mastery (
+                weapon_id TEXT PRIMARY KEY,
+                xp INTEGER NOT NULL DEFAULT 0,
+                kills INTEGER NOT NULL DEFAULT 0,
+                matches INTEGER NOT NULL DEFAULT 0,
+                updated_at_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS reward_crates (
+                crate_id TEXT PRIMARY KEY,
+                quantity INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent(),
+        )
+        // Grant 1 starter AR Supply Crate on fresh/upgraded DB once via INSERT OR IGNORE
+        db.execSQL("INSERT OR IGNORE INTO reward_crates (crate_id, quantity) VALUES ('crate_supply', 1)")
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -212,6 +257,7 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         )
         ensureSurvivalStatsTable(db)
         ensurePrompt12Tables(db)
+        ensurePrompt14Tables(db)
 
         val now = System.currentTimeMillis()
         val seed = ContentValues().apply {
@@ -233,6 +279,7 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         if (!db.isReadOnly) {
             ensureSurvivalStatsTable(db)
             ensurePrompt12Tables(db)
+            ensurePrompt14Tables(db)
         }
     }
 
@@ -240,6 +287,7 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         ArmaxLogger.w("DB", "Database schema upgrade requested ($oldVersion -> $newVersion)")
         ensureSurvivalStatsTable(db)
         ensurePrompt12Tables(db)
+        ensurePrompt14Tables(db)
     }
 
     fun getOrCreateProfile(): PlayerProfileRecord = runCatching {
@@ -493,48 +541,146 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         return next
     }
 
-    fun getWalletBalance(): WalletBalanceRecord = runCatching {
-        readableDatabase.rawQuery("SELECT credits, shards, updated_at_ms FROM wallet_state WHERE id = 1", null).use { c ->
-            if (c.moveToFirst()) WalletBalanceRecord(c.getInt(0), c.getInt(1), c.getLong(2))
-            else WalletBalanceRecord()
+    private fun readWalletInTx(db: SQLiteDatabase): WalletBalanceRecord =
+        db.rawQuery(
+            "SELECT credits, shards, blaster_tokens, checksum, updated_at_ms FROM wallet_state WHERE id = 1",
+            null,
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val coins = c.getInt(0)
+                val diamonds = c.getInt(1)
+                val tokens = c.getInt(2)
+                val checksum = c.getString(3) ?: ""
+                val ok = coins >= 0 && diamonds >= 0 && tokens >= 0 &&
+                    EconomyValidator.verifyWalletChecksum(coins, diamonds, tokens, checksum)
+                WalletBalanceRecord(
+                    credits = coins.coerceAtLeast(0),
+                    shards = diamonds.coerceAtLeast(0),
+                    blasterTokens = tokens.coerceAtLeast(0),
+                    checksum = checksum,
+                    integrityOk = ok,
+                    updatedAtMs = c.getLong(4),
+                )
+            } else {
+                WalletBalanceRecord()
+            }
         }
-    }.getOrDefault(WalletBalanceRecord())
 
-    fun applyWalletDelta(reason: String, creditsDelta: Int, shardsDelta: Int): Boolean {
-        val current = getWalletBalance()
-        val next = EconomyValidator.applyDelta(current.credits, current.shards, creditsDelta, shardsDelta) ?: return false
-        val now = System.currentTimeMillis()
-        runCatching {
-            val db = writableDatabase
-            val cv = ContentValues().apply {
-                put("id", 1)
-                put("credits", next.first)
-                put("shards", next.second)
-                put("updated_at_ms", now)
-            }
-            db.insertWithOnConflict("wallet_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-            val tx = ContentValues().apply {
-                put("reason", reason.take(64))
-                put("credits_delta", creditsDelta)
-                put("shards_delta", shardsDelta)
-                put("created_at_ms", now)
-            }
-            db.insert("wallet_transactions", null, tx)
-        }.onFailure { err ->
-            ArmaxLogger.e("DB", "Failed updating wallet", err)
+    private fun applyWalletDeltaInTx(
+        db: SQLiteDatabase,
+        reason: String,
+        arCoinsDelta: Int,
+        diamondsDelta: Int,
+        blasterTokensDelta: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val current = readWalletInTx(db)
+        if (!current.integrityOk) {
+            ArmaxLogger.w("DB", "Wallet integrity check failed prior to '$reason'; refusing mutation to prevent corruption/duplication.")
             return false
         }
+        val next = EconomyValidator.applyDelta3(
+            current.arCoins,
+            current.diamonds,
+            current.blasterTokens,
+            arCoinsDelta,
+            diamondsDelta,
+            blasterTokensDelta,
+        ) ?: return false
+        val newChecksum = EconomyValidator.computeWalletChecksum(next.arCoins, next.diamonds, next.blasterTokens)
+        val cv = ContentValues().apply {
+            put("id", 1)
+            put("credits", next.arCoins)
+            put("shards", next.diamonds)
+            put("blaster_tokens", next.blasterTokens)
+            put("checksum", newChecksum)
+            put("updated_at_ms", now)
+        }
+        db.insertWithOnConflict("wallet_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        val tx = ContentValues().apply {
+            put("reason", reason.take(64))
+            put("credits_delta", arCoinsDelta)
+            put("shards_delta", diamondsDelta)
+            put("blaster_tokens_delta", blasterTokensDelta)
+            put("created_at_ms", now)
+        }
+        db.insert("wallet_transactions", null, tx)
         return true
     }
 
-    fun recentTransactions(limit: Int = 20): List<WalletTransactionRecord> = runCatching {
+    private fun addCrateInTx(db: SQLiteDatabase, crateId: String, count: Int) {
+        if (count <= 0) return
+        val existing = db.rawQuery("SELECT quantity FROM reward_crates WHERE crate_id = ?", arrayOf(crateId)).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        val cv = ContentValues().apply {
+            put("crate_id", crateId)
+            put("quantity", (existing + count).coerceAtLeast(0))
+        }
+        db.insertWithOnConflict("reward_crates", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun addPassPointsAndXpInTx(db: SQLiteDatabase, xpDelta: Long, passPointsDelta: Int, now: Long) {
+        if (xpDelta > 0L) {
+            val curXp = db.rawQuery("SELECT total_xp FROM player_profile WHERE id = 1", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            db.update(
+                "player_profile",
+                ContentValues().apply {
+                    put("total_xp", (curXp + xpDelta).coerceAtLeast(0L))
+                    put("updated_at_ms", now)
+                },
+                "id = ?",
+                arrayOf("1"),
+            )
+        }
+        if (passPointsDelta > 0) {
+            val curPp = db.rawQuery("SELECT pass_points FROM economy_meta WHERE id = 1", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            db.update(
+                "economy_meta",
+                ContentValues().apply {
+                    put("pass_points", (curPp + passPointsDelta).coerceAtLeast(0L))
+                    put("updated_at_ms", now)
+                },
+                "id = ?",
+                arrayOf("1"),
+            )
+        }
+    }
+
+    fun getWalletBalance(): WalletBalanceRecord = runCatching {
+        readWalletInTx(readableDatabase)
+    }.getOrDefault(WalletBalanceRecord())
+
+    fun applyWalletDelta(reason: String, creditsDelta: Int, shardsDelta: Int): Boolean =
+        applyWalletDelta3(reason, creditsDelta, shardsDelta, 0)
+
+    fun applyWalletDelta3(reason: String, arCoinsDelta: Int, diamondsDelta: Int, blasterTokensDelta: Int): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val ok = applyWalletDeltaInTx(db, reason, arCoinsDelta, diamondsDelta, blasterTokensDelta)
+            if (ok) db.setTransactionSuccessful()
+            ok
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Transactional wallet delta failed", t)
+            false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun recentTransactions(limit: Int = 25): List<WalletTransactionRecord> = runCatching {
         val list = mutableListOf<WalletTransactionRecord>()
         readableDatabase.rawQuery(
-            "SELECT id, reason, credits_delta, shards_delta, created_at_ms FROM wallet_transactions ORDER BY created_at_ms DESC LIMIT ?",
+            "SELECT id, reason, credits_delta, shards_delta, blaster_tokens_delta, created_at_ms FROM wallet_transactions ORDER BY created_at_ms DESC, id DESC LIMIT ?",
             arrayOf(limit.toString()),
         ).use { c ->
             while (c.moveToNext()) {
-                list += WalletTransactionRecord(c.getLong(0), c.getString(1), c.getInt(2), c.getInt(3), c.getLong(4))
+                list += WalletTransactionRecord(c.getLong(0), c.getString(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getLong(5))
             }
         }
         list
@@ -548,18 +694,49 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         set
     }.getOrDefault(emptySet())
 
-    fun purchaseUnlock(itemId: String, category: String, label: String, creditsCost: Int, shardsCost: Int = 0): Boolean {
-        if (itemId in listOwnedUnlocks()) return false
-        if (!applyWalletDelta("Store: $label", -creditsCost, -shardsCost)) return false
-        runCatching {
-            val cv = ContentValues().apply {
-                put("item_id", itemId)
-                put("category", category)
-                put("unlocked_at_ms", System.currentTimeMillis())
+    fun purchaseUnlock(itemId: String, category: String, label: String, creditsCost: Int, shardsCost: Int = 0): Boolean =
+        purchaseUnlock3(itemId, category, label, creditsCost, shardsCost, 0, null)
+
+    fun purchaseUnlock3(
+        itemId: String,
+        category: String,
+        label: String,
+        arCoinsCost: Int,
+        diamondsCost: Int = 0,
+        blasterTokensCost: Int = 0,
+        grantsCrate: com.promyth74.armax.core.common.RewardCrateType? = null,
+    ): Boolean {
+        if (!EconomyValidator.areValidCosts(arCoinsCost, diamondsCost, blasterTokensCost)) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val isConsumableCrate = grantsCrate != null
+            if (!isConsumableCrate) {
+                val alreadyOwned = db.rawQuery("SELECT 1 FROM owned_unlocks WHERE item_id = ?", arrayOf(itemId)).use { it.moveToFirst() }
+                if (alreadyOwned) return false
             }
-            writableDatabase.insertWithOnConflict("owned_unlocks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            if (!applyWalletDeltaInTx(db, "Store: $label", -arCoinsCost, -diamondsCost, -blasterTokensCost)) {
+                return false
+            }
+            if (isConsumableCrate) {
+                addCrateInTx(db, grantsCrate!!.id, 1)
+            } else {
+                val cv = ContentValues().apply {
+                    put("item_id", itemId)
+                    put("category", category)
+                    put("unlocked_at_ms", System.currentTimeMillis())
+                }
+                val row = db.insertWithOnConflict("owned_unlocks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                if (row <= 0L) return false
+            }
+            db.setTransactionSuccessful()
+            true
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Transactional store purchase failed for $itemId", t)
+            false
+        } finally {
+            db.endTransaction()
         }
-        return true
     }
 
     fun listClaimedRewards(): Set<String> = runCatching {
@@ -570,33 +747,232 @@ class ArmaxLocalDatabase(context: Context) : SQLiteOpenHelper(
         set
     }.getOrDefault(emptySet())
 
-    fun claimRewardOnce(rewardKey: String, reason: String, credits: Int, shards: Int, xpBonus: Long = 0L): Boolean {
-        if (rewardKey in listClaimedRewards()) return false
+    fun claimRewardOnce(rewardKey: String, reason: String, credits: Int, shards: Int, xpBonus: Long = 0L): Boolean =
+        claimRewardBundleOnce(
+            rewardKey = rewardKey,
+            reason = reason,
+            bundle = com.promyth74.armax.core.common.CurrencyBundle(arCoins = credits, diamonds = shards, xp = xpBonus),
+        )
+
+    fun claimRewardBundleOnce(
+        rewardKey: String,
+        reason: String,
+        bundle: com.promyth74.armax.core.common.CurrencyBundle,
+        exclusiveUnlockId: String? = null,
+    ): Boolean {
+        if (rewardKey.isBlank() || !bundle.isNonNegative()) return false
         val now = System.currentTimeMillis()
-        runCatching {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
             val cv = ContentValues().apply {
                 put("reward_key", rewardKey)
                 put("claimed_at_ms", now)
             }
-            val row = writableDatabase.insertWithOnConflict("claimed_rewards", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            val row = db.insertWithOnConflict("claimed_rewards", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             if (row <= 0L) return false
-            applyWalletDelta(reason, credits, shards)
-            if (xpBonus > 0L) {
-                val p = getOrCreateProfile()
-                writableDatabase.update(
-                    "player_profile",
+            if (bundle.arCoins != 0 || bundle.diamonds != 0 || bundle.blasterTokens != 0) {
+                if (!applyWalletDeltaInTx(db, reason, bundle.arCoins, bundle.diamonds, bundle.blasterTokens, now)) {
+                    return false
+                }
+            }
+            addPassPointsAndXpInTx(db, bundle.xp, bundle.passPoints, now)
+            if (bundle.crateType != null && bundle.crateCount > 0) {
+                addCrateInTx(db, bundle.crateType!!.id, bundle.crateCount)
+            }
+            if (!exclusiveUnlockId.isNullOrBlank()) {
+                db.insertWithOnConflict(
+                    "owned_unlocks",
+                    null,
                     ContentValues().apply {
-                        put("total_xp", p.totalXp + xpBonus)
-                        put("updated_at_ms", now)
+                        put("item_id", exclusiveUnlockId)
+                        put("category", "PASS_EXCLUSIVE")
+                        put("unlocked_at_ms", now)
                     },
-                    "id = ?",
-                    arrayOf("1"),
+                    SQLiteDatabase.CONFLICT_IGNORE,
                 )
             }
-        }.onFailure {
-            return false
+            db.setTransactionSuccessful()
+            true
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Transactional reward claim failed for $rewardKey", t)
+            false
+        } finally {
+            db.endTransaction()
         }
-        return true
+    }
+
+    fun getEconomyMeta(): EconomyMetaRecord = runCatching {
+        readableDatabase.rawQuery(
+            "SELECT pass_points, login_streak_day, last_login_epoch_day, crates_opened, updated_at_ms FROM economy_meta WHERE id = 1",
+            null,
+        ).use { c ->
+            if (c.moveToFirst()) {
+                EconomyMetaRecord(c.getLong(0), c.getInt(1), c.getLong(2), c.getInt(3), c.getLong(4))
+            } else EconomyMetaRecord()
+        }
+    }.getOrDefault(EconomyMetaRecord())
+
+    fun claimDailyLoginReward(nowMs: Long = System.currentTimeMillis()): com.promyth74.armax.core.common.DailyLoginDay? {
+        val today = EconomyValidator.currentEpochDay(nowMs)
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val meta = db.rawQuery(
+                "SELECT login_streak_day, last_login_epoch_day FROM economy_meta WHERE id = 1",
+                null,
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) to c.getLong(1) else 0 to -1L }
+            val (prevDay, lastEpoch) = meta
+            if (lastEpoch == today) return null // Already claimed today
+            val nextDay = if (lastEpoch == today - 1L) (prevDay % 7) + 1 else 1
+            val dayDef = com.promyth74.armax.core.common.EconomyCatalog.dailyLoginStreak.first { it.day == nextDay }
+            val key = "login_${EconomyValidator.dailyBucketKey(nowMs)}"
+            val inserted = db.insertWithOnConflict(
+                "claimed_rewards",
+                null,
+                ContentValues().apply {
+                    put("reward_key", key)
+                    put("claimed_at_ms", nowMs)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+            if (inserted <= 0L) return null
+            if (!applyWalletDeltaInTx(db, "Login Day $nextDay", dayDef.reward.arCoins, dayDef.reward.diamonds, dayDef.reward.blasterTokens, nowMs)) {
+                return null
+            }
+            addPassPointsAndXpInTx(db, dayDef.reward.xp, dayDef.reward.passPoints, nowMs)
+            if (dayDef.reward.crateType != null && dayDef.reward.crateCount > 0) {
+                addCrateInTx(db, dayDef.reward.crateType!!.id, dayDef.reward.crateCount)
+            }
+            db.update(
+                "economy_meta",
+                ContentValues().apply {
+                    put("login_streak_day", nextDay)
+                    put("last_login_epoch_day", today)
+                    put("updated_at_ms", nowMs)
+                },
+                "id = ?",
+                arrayOf("1"),
+            )
+            db.setTransactionSuccessful()
+            dayDef
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Daily login reward claim failed", t)
+            null
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun listCrateBalances(): Map<String, Int> = runCatching {
+        val map = mutableMapOf<String, Int>()
+        readableDatabase.rawQuery("SELECT crate_id, quantity FROM reward_crates", null).use { c ->
+            while (c.moveToNext()) map[c.getString(0)] = c.getInt(1).coerceAtLeast(0)
+        }
+        map
+    }.getOrDefault(emptyMap())
+
+    fun openCrateTransaction(crateType: com.promyth74.armax.core.common.RewardCrateType): com.promyth74.armax.core.common.CrateDropOutcome? {
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val qty = db.rawQuery("SELECT quantity FROM reward_crates WHERE crate_id = ?", arrayOf(crateType.id)).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            if (qty <= 0) return null
+            val owned = mutableSetOf<String>()
+            db.rawQuery("SELECT item_id FROM owned_unlocks", null).use { c ->
+                while (c.moveToNext()) owned += c.getString(0)
+            }
+            val openedCount = db.rawQuery("SELECT crates_opened FROM economy_meta WHERE id = 1", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            val outcome = com.promyth74.armax.core.common.EconomyCatalog.deterministicCrateDrop(
+                crateType = crateType,
+                rollSeed = now + openedCount * 97L,
+                ownedItems = owned,
+            )
+            db.update(
+                "reward_crates",
+                ContentValues().apply { put("quantity", qty - 1) },
+                "crate_id = ?",
+                arrayOf(crateType.id),
+            )
+            if (!applyWalletDeltaInTx(db, "Crate: ${crateType.label}", outcome.arCoins, outcome.diamonds, outcome.blasterTokens, now)) {
+                return null
+            }
+            if (outcome.unlockedItemId != null) {
+                db.insertWithOnConflict(
+                    "owned_unlocks",
+                    null,
+                    ContentValues().apply {
+                        put("item_id", outcome.unlockedItemId!!)
+                        put("category", "CRATE_DROP")
+                        put("unlocked_at_ms", now)
+                    },
+                    SQLiteDatabase.CONFLICT_IGNORE,
+                )
+            }
+            db.update(
+                "economy_meta",
+                ContentValues().apply {
+                    put("crates_opened", openedCount + 1)
+                    put("updated_at_ms", now)
+                },
+                "id = ?",
+                arrayOf("1"),
+            )
+            db.setTransactionSuccessful()
+            outcome
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Transactional crate open failed", t)
+            null
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun listWeaponMastery(): List<WeaponMasteryRecord> = runCatching {
+        val list = mutableListOf<WeaponMasteryRecord>()
+        readableDatabase.rawQuery(
+            "SELECT weapon_id, xp, kills, matches, updated_at_ms FROM weapon_mastery ORDER BY xp DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += WeaponMasteryRecord(c.getString(0), c.getLong(1), c.getInt(2), c.getInt(3), c.getLong(4))
+            }
+        }
+        list
+    }.getOrDefault(emptyList())
+
+    fun recordWeaponMatchMastery(weaponId: String, killsDelta: Int, xpDelta: Long) {
+        if (weaponId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cur = db.rawQuery(
+                "SELECT xp, kills, matches FROM weapon_mastery WHERE weapon_id = ?",
+                arrayOf(weaponId),
+            ).use { c ->
+                if (c.moveToFirst()) Triple(c.getLong(0), c.getInt(1), c.getInt(2)) else Triple(0L, 0, 0)
+            }
+            val cv = ContentValues().apply {
+                put("weapon_id", weaponId)
+                put("xp", (cur.first + xpDelta.coerceAtLeast(0L)).coerceAtLeast(0L))
+                put("kills", (cur.second + killsDelta.coerceAtLeast(0)).coerceAtLeast(0))
+                put("matches", cur.third + 1)
+                put("updated_at_ms", now)
+            }
+            db.insertWithOnConflict("weapon_mastery", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            addPassPointsAndXpInTx(db, 0L, (20 + killsDelta * 5).coerceAtLeast(10), now)
+            db.setTransactionSuccessful()
+        } catch (t: Throwable) {
+            ArmaxLogger.e("DB", "Failed updating weapon mastery for $weaponId", t)
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun listFriends(): List<FriendRecord> = runCatching {
